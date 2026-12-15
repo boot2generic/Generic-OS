@@ -26,33 +26,54 @@ fi
 # it to mesa). initramfs-tools SILENTLY skips unresolvable names, so listing
 # bare names here shipped initrds without the driver. Use the real names.
 mods=/etc/initramfs-tools/modules
-for m in nvidia-current nvidia-current-modeset nvidia-current-uvm nvidia-current-drm; do
+if dpkg -s nvidia-kernel-dkms >/dev/null 2>&1; then
+  nv_mods="nvidia-current nvidia-current-modeset nvidia-current-uvm nvidia-current-drm"
+elif dpkg -s nvidia-open-kernel-dkms >/dev/null 2>&1; then
+  nv_mods="nvidia-current-open nvidia-current-open-modeset nvidia-current-open-uvm nvidia-current-open-drm"
+else
+  nv_mods="nvidia-current nvidia-current-modeset nvidia-current-uvm nvidia-current-drm nvidia-current-open nvidia-current-open-modeset nvidia-current-open-uvm nvidia-current-open-drm"
+fi
+for m in $nv_mods; do
   grep -qE "^[[:space:]]*${m}([[:space:]]|$)" "$mods" 2>/dev/null || echo "$m" >> "$mods"
 done
 # No update-initramfs here: 5025 (which runs after the stock 5020 glx reset)
 # builds the final initramfs and hard-verifies the modules embedded.
 
-# Both names: "nvidia" applies when loaded via the alias/install chain
-# (modprobe nvidia), "nvidia-current" when loaded directly by real name
-# (the initramfs embed above) — modprobe options only match the load name.
-printf 'options nvidia NVreg_PreserveVideoMemoryAllocations=1\noptions nvidia-current NVreg_PreserveVideoMemoryAllocations=1\n' \
-  > /etc/modprobe.d/nvidia-power-management.conf
+# All three module aliases: "nvidia" applies when loaded via the alias/install
+# chain, "nvidia-current" / "nvidia-current-open" when loaded directly by real
+# name (the initramfs embed above) — modprobe options only match the load name.
+# NVreg_TemporaryFilePath=/var/tmp prevents suspend/resume VRAM save failures
+# when /tmp is a small tmpfs on 12 GB+ GPUs (e.g. RTX 3080 Ti).
+cat > /etc/modprobe.d/nvidia-power-management.conf <<'EOF'
+options nvidia NVreg_PreserveVideoMemoryAllocations=1 NVreg_TemporaryFilePath=/var/tmp
+options nvidia-current NVreg_PreserveVideoMemoryAllocations=1 NVreg_TemporaryFilePath=/var/tmp
+options nvidia-current-open NVreg_PreserveVideoMemoryAllocations=1 NVreg_TemporaryFilePath=/var/tmp
+EOF
 
 # KMS modeset — REQUIRED for a Plasma WAYLAND session (without it KWin-Wayland
 # refuses to start and the session bounces straight back to SDDM; only X11
 # works). We set `nvidia-drm.modeset=1` on the GRUB cmdline above, but that
 # flag is keyed to a module literally named `nvidia-drm`, while Debian's DKMS
-# package loads the drm module under the name `nvidia-current-drm` (see the
-# initramfs list above) — so the cmdline flag SILENTLY doesn't apply and the
-# installed system boots with modeset=N. Verified on real hardware (RTX 3080
-# Ti): cmdline had nvidia-drm.modeset=1 yet
-# /sys/module/nvidia_drm/parameters/modeset was N and Wayland kept crashing.
-# Set the option directly on the module by its load name (and the internal
-# name, harmlessly, for robustness). initramfs-tools bakes /etc/modprobe.d
-# into the initrd, and 5025's update-initramfs picks this up; Calamares
-# regenerates the target initrd from the same file at install time.
-printf 'options nvidia-current-drm modeset=1 fbdev=1\noptions nvidia_drm modeset=1 fbdev=1\n' \
-  > /etc/modprobe.d/nvidia-modeset.conf
+# package loads the drm module under `nvidia-current-drm` (or
+# `nvidia-current-open-drm`) — so the cmdline flag SILENTLY doesn't apply and
+# the installed system boots with modeset=N. Set the option on all three module
+# names so initramfs-tools bakes it into the initrd regardless of kernel module
+# flavor.
+cat > /etc/modprobe.d/nvidia-modeset.conf <<'EOF'
+options nvidia-current-drm modeset=1 fbdev=1
+options nvidia-current-open-drm modeset=1 fbdev=1
+options nvidia_drm modeset=1 fbdev=1
+EOF
+
+# Prevent systemd from freezing user sessions before NVIDIA finishes saving
+# VRAM allocations on suspend/hibernate (avoids KWin Wayland resume hangs).
+for u in systemd-suspend systemd-hibernate systemd-suspend-then-hibernate systemd-hybrid-sleep; do
+  mkdir -p "/etc/systemd/system/${u}.service.d"
+  cat > "/etc/systemd/system/${u}.service.d/10-nvidia-no-freeze.conf" <<'EOF'
+[Service]
+Environment="SYSTEMD_SLEEP_FREEZE_USER_SESSIONS=false"
+EOF
+done
 
 systemctl enable nvidia-persistenced 2>/dev/null || true
 for u in nvidia-suspend nvidia-resume nvidia-hibernate; do

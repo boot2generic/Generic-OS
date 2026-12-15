@@ -5,12 +5,25 @@ set -e
 
 # /etc/skel must be root-owned; Calamares copies + chowns it to the new user.
 chown -R root:root /etc/skel
+# Tighten skel GnuPG permissions and remove any build-time keyrings/trustdb or
+# compiled nvim bytecode caches that would leak into every created user account.
+if [ -d /etc/skel/.gnupg ]; then
+  chmod 0700 /etc/skel/.gnupg
+  rm -f /etc/skel/.gnupg/pubring.kbx /etc/skel/.gnupg/pubring.kbx~ /etc/skel/.gnupg/trustdb.gpg
+fi
+rm -rf /etc/skel/.cache/nvim/luac /root/.cache/nvim/luac 2>/dev/null || true
+# Strip build-chroot baselines / subnet caches from skel so every live or
+# installed machine generates fresh baselines from its own real hardware.
+rm -f /etc/skel/.config/conky/baseline-*.txt \
+      /etc/skel/.config/conky/anchor-*.txt \
+      /etc/skel/.config/conky/.integrity-* \
+      /etc/skel/.config/conky/known-subnets.json 2>/dev/null || true
 # The baked snapshot was handed to lbbuild for the build (0150); restore root
 # ownership so the installed /opt/dotfiles isn't owned by a now-deleted uid.
 [ -d /opt/dotfiles ] && chown -R root:root /opt/dotfiles
 # Drop generated files the build wrote into the snapshot (kept out of the image
 # so it matches a clean checkout: policy artifacts are deployed to /etc, not here).
-rm -rf /opt/dotfiles/config/apps/.locks 2>/dev/null || true
+rm -rf /opt/dotfiles/config/apps/.locks /var/lib/dotfiles/locks /etc/skel/.local/state/dotfiles/locks 2>/dev/null || true
 # Running apps-cli.sh/python in the chroot leaves compiled bytecode behind;
 # strip it so the installed snapshot isn't carrying build-time __pycache__.
 find /opt/dotfiles -type d -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
@@ -25,6 +38,19 @@ rm -f /etc/dpkg/dpkg.cfg.d/force-unsafe-io      # build-only fsync-skip speedup
 # staged it).
 rm -f /etc/apt/sources.list.d/backports.sources
 userdel lbbuild 2>/dev/null || true
+groupdel lbbuild 2>/dev/null || true
+# Strip account backup files (may retain build user / shadow hashes) and the
+# DKMS MOK private signing key (keep mok.pub for user Secure Boot enrollment,
+# never ship a shared private signing key on every ISO).
+rm -f /etc/passwd- /etc/group- /etc/shadow- /etc/gshadow- /etc/subuid- /etc/subgid- 2>/dev/null || true
+rm -f /var/lib/dkms/mok.key /etc/usbguard/rules.conf /etc/dotfiles/u2f_keys \
+      /etc/dotfiles/policy.key.enc /etc/dotfiles/policy.pub /etc/dotfiles/policy.sig \
+      /etc/dotfiles/trusted-lan.conf /etc/dotfiles/usb-allowlist.conf \
+      /etc/dotfiles/ledger.hmac /etc/dotfiles/seclog.hmac \
+      /etc/dotfiles/allowlist-anchor.state /etc/dotfiles/collector-hashes.sha256 \
+      /var/log/dotfiles/allowlist-ledger.jsonl /var/log/dotfiles/.chain.state \
+      /var/log/dotfiles/.ratelimit /var/log/dotfiles/.ledger.lock \
+      /var/lib/dotfiles/seclog/* 2>/dev/null || true
 
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*

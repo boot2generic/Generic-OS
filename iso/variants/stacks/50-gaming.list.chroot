@@ -7,8 +7,7 @@ wine
 winetricks
 lutris
 vkbasalt
-pipx
 yad
 # Native, baked by the 0450-gaming-extras hook (no flatpak):
 #   gamescope    → official trixie-backports repo (BACKPORTS=1)
-#   protontricks → pipx (real upstream CLI; not in Debian trixie)
+#   protontricks → SHA-256 hash-pinned pure-Python wheels in /opt/pipx/venvs/protontricks

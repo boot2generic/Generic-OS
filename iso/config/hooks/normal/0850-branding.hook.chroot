@@ -83,6 +83,7 @@ find /etc/calamares /usr/share/calamares -name branding.desc 2>/dev/null \
       -e 's/^([[:space:]]*shortProductName:[[:space:]]*).*/\1Generic OS/' \
       -e 's/^([[:space:]]*versionedName:[[:space:]]*).*/\1Generic OS/' \
       -e 's/^([[:space:]]*shortVersionedName:[[:space:]]*).*/\1Generic OS/' \
+      -e 's/^([[:space:]]*bootloaderEntryName:[[:space:]]*).*/\1Generic OS/' \
       -e 's/^([[:space:]]*welcomeStyleCalamares:[[:space:]]*).*/\1false/' \
       "$f"
     echo "branding: product names set in $f"

@@ -3,8 +3,9 @@
 #   - gamescope   → installed from the official backports repo (staged when
 #                   BACKPORTS=1) with an explicit target release.
 #   - protontricks→ not in Debian trixie/backports; install the real upstream
-#                   CLI via pipx, system-wide under /opt/pipx (stable absolute
-#                   path → survives the skel→home copy on the installed system).
+#                   CLI into a dedicated venv under /opt/pipx/venvs/protontricks
+#                   with SHA-256 hash-pinned pure-Python wheels (Pillow comes
+#                   from Debian's GPG-signed python3-pil via --system-site-packages).
 # Gated on GAMING=1 (the gaming stack). Best-effort: a failure here warns but
 # doesn't abort the build.
 set -e
@@ -21,9 +22,27 @@ if [ "${BACKPORTS:-0}" = 1 ]; then
   fi
 fi
 
-if command -v pipx >/dev/null 2>&1; then
-  PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install protontricks \
-    || echo "WARNING: protontricks pipx install failed"
+if command -v python3 >/dev/null 2>&1; then
+  VENV_DIR=/opt/pipx/venvs/protontricks
+  REQ_FILE="$(mktemp)"
+  cat > "$REQ_FILE" <<'EOF'
+vdf==3.4 \
+    --hash=sha256:68c1a125cc49e343d535af2dd25074e9cb0908c6607f073947c4a04bbe234534
+protontricks==1.15.2 \
+    --hash=sha256:7951835aa6ca61184915b535aefb59665f56da4a5f4d649057cb2951533288e0
+EOF
+  rm -rf "$VENV_DIR"
+  mkdir -p /opt/pipx/venvs /usr/local/bin
+  if python3 -m venv --system-site-packages "$VENV_DIR" \
+     && "$VENV_DIR/bin/pip" install --no-cache-dir --require-hashes --only-binary=:all: --no-deps -r "$REQ_FILE"; then
+    for bin in protontricks protontricks-launch protontricks-desktop-install; do
+      [ -x "$VENV_DIR/bin/$bin" ] && ln -sf "$VENV_DIR/bin/$bin" "/usr/local/bin/$bin"
+    done
+  else
+    echo "WARNING: hash-pinned protontricks wheel install failed"
+    rm -rf "$VENV_DIR"
+  fi
+  rm -f "$REQ_FILE"
 else
-  echo "WARNING: pipx not present — skipping protontricks"
+  echo "WARNING: python3 not present — skipping protontricks"
 fi

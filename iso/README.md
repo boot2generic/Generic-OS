@@ -62,9 +62,11 @@ driver, themed `/etc/skel`) and that build-only cruft was removed.
 ```
 Needs QEMU + `/dev/kvm` (be in the `kvm` group or use sudo). For every ISO it
 boots the live session, saves a **screenshot** of the running desktop, and via
-the guest agent checks that **conky is running**, the **cyberpunk theme is
-applied**, dotfiles landed in the live user's home (`~/.zshrc`,
-`~/.config/kdeglobals`, `autostart/conky.desktop`), and apps launch. Artifacts
+the guest agent checks that **dotfiles-security-panel is running**, the
+**cyberpunk theme is applied**, dotfiles landed in the live user's home
+(`~/.zshrc`, `~/.config/kdeglobals`,
+`~/.local/share/plasma/plasmoids/org.dotfiles.securitypanel/metadata.json`),
+and apps launch. Artifacts
 (`<name>.png` + `<name>.report.txt`) land in `out/boot-validate/`. Requires ISOs
 built from current source (they add `qemu-guest-agent` + live autologin).
 

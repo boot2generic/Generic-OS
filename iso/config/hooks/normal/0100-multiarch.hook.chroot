@@ -16,14 +16,20 @@ dpkg --add-architecture i386
 # fails. A real total-network failure surfaces at the install step below.
 apt-get update || echo "WARNING: apt-get update had errors — continuing with available indices"
 
-PKGS="steam-installer libgl1-mesa-dri:i386 mesa-vulkan-drivers:i386 libvulkan1:i386 mangohud:i386"
+PKGS="steam-installer steam-devices libgl1-mesa-dri:i386 mesa-vulkan-drivers:i386 libvulkan1:i386 mangohud:i386"
+EXTRA_NVIDIA_PKGS=""
 # nvidia 32-bit libs only when the proprietary driver is present (nvidia variant)
 if dpkg -s nvidia-driver >/dev/null 2>&1; then
   PKGS="$PKGS nvidia-driver-libs:i386"
+  EXTRA_NVIDIA_PKGS="nvidia-vulkan-icd:i386 libnvidia-allocator1:i386 libopengl0:i386"
 fi
 
 # Best-effort: a transient failure here shouldn't abort a long build. Steam can
 # also be installed post-boot. A real i386/dep problem still shows in the log.
 apt-get install -y --no-install-recommends $PKGS \
   || echo "WARNING: i386/steam install had errors — some gaming bits may be missing"
-apt-mark manual $PKGS 2>/dev/null || true
+if [ -n "$EXTRA_NVIDIA_PKGS" ]; then
+  apt-get install -y --no-install-recommends $EXTRA_NVIDIA_PKGS \
+    || echo "WARNING: optional NVIDIA i386 gaming libs had errors — continuing"
+fi
+apt-mark manual $PKGS $EXTRA_NVIDIA_PKGS 2>/dev/null || true

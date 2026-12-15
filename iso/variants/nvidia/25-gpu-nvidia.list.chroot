@@ -3,7 +3,11 @@
 # DKMS module builds at build time against linux-headers-amd64.
 nvidia-driver
 nvidia-driver-libs
+nvidia-smi
 nvidia-settings
+nvidia-suspend-common
+libnvidia-egl-wayland1
+libnvidia-egl-gbm1
 nvidia-vaapi-driver
 nvidia-persistenced
 firmware-misc-nonfree

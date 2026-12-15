@@ -86,10 +86,9 @@ restores skel ownership to root and deletes the user + sudoers drop-in.
   `KALI_KEY_FPR` is present** (same discipline as the repo's other pinned installers).
   Update `KALI_KEY_FPR` in `config.env` when Kali rotates keys.
 - `build.sh` stages `extras/kali/kali.sources` (deb822, `Signed-By` the keyring),
-  `kali-pin.pref` (`Pin-Priority: 100`), and the verified keyring into `includes.chroot`.
-- **Pin priority 100** means Debian (500) always wins for shared packages — no
-  "frankendebian". Kali-only tools still install via `apt install <tool>`. The repo +
-  pin are baked, so this works on the installed system too.
+  `kali-pin.pref` (`Pin-Priority: -1` for core Debian packages, `50` for everything else), and the verified keyring into `includes.chroot`.
+- **Pin priorities `-1` / `50`** prevent Kali from replacing core Debian base packages while allowing Kali-only tools to install via `apt install <tool>` — no
+  "frankendebian". The repo + pin are baked, so this works on the installed system too.
 - `0400-kali-tools` installs the curated list per-tool (best-effort, `apt-mark manual`).
 
 ## Parameterization / Debian 14
@@ -130,20 +129,20 @@ Note: this does NOT change package availability — same trixie repos as an on-h
 - Declare apt packages in package-lists; hook-installed packages are `apt-mark manual`'d
   to dodge live-build pruning ([Bug#1062641](https://bugs.debian.org/1062641)).
 - Never `systemctl start` in a hook. grub/initramfs regen happens on the target via Calamares.
-- **Secure Boot + nvidia variant:** DKMS signs the modules with an auto-generated MOK
-  (`/var/lib/dkms/mok.{key,pub}`, generated at build — note the same private key ships in
-  every install of that build), but no firmware trusts it → modules won't load with Secure
-  Boot on. Either disable Secure Boot, or enroll post-install: `mokutil --import
-  /var/lib/dkms/mok.pub` + reboot into the MOK manager (`mokutil` is in `00-base`).
+- **Secure Boot + nvidia variant:** DKMS signs the baked modules with a build-time MOK,
+  and `9999-cleanup.hook.chroot` deletes `/var/lib/dkms/mok.key` before sealing the squashfs
+  (keeping only `/var/lib/dkms/mok.pub` so no shared private signing key ever ships on the ISO).
+  Post-install, enroll `/var/lib/dkms/mok.pub` via `mokutil --import /var/lib/dkms/mok.pub`
+  (or generate a fresh per-machine MOK with `./local_setup.sh enroll-mok`) + reboot into MOK Manager.
   Mesa/AMD/Intel are unaffected.
 - Calamares offline flow comes from `calamares-settings-debian`; to rebrand, ship an
   `includes.installer/etc/calamares/` with a complete `settings.conf` + `branding/`.
 - **Kali during build:** the build host has internet, so the pinned Kali repo + curated
   tools install at build time. `kali-rolling` is large — expect a slower `apt update`.
-  Pin priority 100 prevents Kali from dragging its rolling base into the image.
+  Pin priorities `-1` / `50` prevent Kali from dragging its rolling base into the image.
 
 ## Build speed
-A warm-cache build is ~19–25m per variant (measured on the i7-10610U build laptop:
+A warm-cache build is ~19–25m per variant (measured on a 4-core mobile build laptop:
 ≈11.5m package install, ≈3.5m hooks, ≈3–4m squashfs zstd-12, ≈1m ISO). A *cold* build
 adds package **download** (~1.5–2 GB) — that download is the "~1 hour" case.
 

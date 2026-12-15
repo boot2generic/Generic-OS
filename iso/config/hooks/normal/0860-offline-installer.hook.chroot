@@ -27,17 +27,25 @@ cat > "$HELPER" <<'EOF'
 # the CURRENT install's mount is the most recent one (upstream takes them all,
 # producing a multiline CHROOT that breaks every chroot call below).
 CHROOT=$(mount | grep proc | grep calamares | awk '{print $3}' | sed -e "s#/proc##g" | tail -n1)
-# Empty CHROOT would make every path below operate on the LIVE system ("/"),
+# Empty or root CHROOT would make every path below operate on the LIVE system ("/"),
 # writing grub config into the running session instead of the target. Upstream
 # has the same latent hole; fail loudly instead.
-[ -n "$CHROOT" ] && [ -d "$CHROOT" ] || { echo "bootloader-config: no calamares target chroot found"; exit 1; }
+[ -n "$CHROOT" ] && [ -d "$CHROOT" ] && [ "$CHROOT" != "/" ] || { echo "bootloader-config: no calamares target chroot found"; exit 1; }
 
 in_target() { chroot "$CHROOT" "$@"; }
 has_pkg() { in_target dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'ok installed'; }
 
-# LUKS: secure initramfs permissions + utilities (baked; apt = fallback only).
-if [ "$(mount | grep $CHROOT" " | cut -c -16)" = "/dev/mapper/luks" ]; then
-    echo "UMASK=0077" > $CHROOT/etc/initramfs-tools/conf.d/initramfs-permissions
+# Secure initramfs permissions unconditionally (0600 initrd prevents local
+# unprivileged users from reading microcode/keys/early-boot artifacts).
+mkdir -p "$CHROOT/etc/initramfs-tools/conf.d"
+echo "UMASK=0077" > "$CHROOT/etc/initramfs-tools/conf.d/initramfs-permissions"
+chmod 0600 "$CHROOT"/boot/initrd.img-* 2>/dev/null || true
+
+# LUKS: detect encrypted target reliably via findmnt + lsblk (handles any
+# /dev/mapper/<name>, LVM-on-LUKS, or btrfs subvolume mount).
+TARGET_SRC=$(findmnt -no SOURCE "$CHROOT" 2>/dev/null | head -n1)
+TARGET_SRC="${TARGET_SRC%%\[*}"
+if [ -n "$TARGET_SRC" ] && lsblk -nso TYPE "$TARGET_SRC" 2>/dev/null | grep -qx 'crypt'; then
     for p in cryptsetup-initramfs cryptsetup keyutils; do
         has_pkg "$p" || DEBIAN_FRONTEND=noninteractive in_target apt-get -y install "$p" \
             || echo " ! $p missing and not installable offline — LUKS boot may need it"
@@ -64,26 +72,152 @@ else
     fi
 fi
 
-# Re-enable os-prober:
-sed -i "s/#GRUB_DISABLE_OS_PROBER=false/# OS_PROBER re-enabled by Debian Calamares installation:\nGRUB_DISABLE_OS_PROBER=false/g" $CHROOT/etc/default/grub
+# Security-by-design: keep GRUB_DISABLE_OS_PROBER=true so update-grub does NOT
+# parse arbitrary untrusted partitions during boot config generation.
+# Dual-boot users can explicitly opt in inside /etc/default/grub after install.
+if ! grep -q '^GRUB_DISABLE_OS_PROBER=' "$CHROOT/etc/default/grub" 2>/dev/null; then
+    printf '\n# Kept disabled by Generic-OS security defaults (set false only if dual-booting):\nGRUB_DISABLE_OS_PROBER=true\n' >> "$CHROOT/etc/default/grub"
+fi
 
 # Upstream relies on the grub postinst to create /boot/grub; when the package
 # was pre-baked (offline path) it does not exist yet and update-grub dies with
 # "cannot create /boot/grub/grub.cfg.new: Directory nonexistent".
-mkdir -p $CHROOT/boot/grub
+mkdir -p "$CHROOT/boot/grub"
 in_target /usr/sbin/update-grub
+
+# Strip live-session-only artifacts and lock down qemu-guest-agent RPCs on the
+# installed target so installed systems never inherit passwordless autologin,
+# fsync-skipping dpkg config, or unrestricted host guest-exec RPCs.
+rm -f \
+    "$CHROOT/etc/sddm.conf.d/zz-live-autologin.conf" \
+    "$CHROOT/etc/live/config.conf.d/zz-username.conf" \
+    "$CHROOT/etc/dpkg/dpkg.cfg.d/calamares-force-unsafe-io"
+if [ -d "$CHROOT/etc" ]; then
+    mkdir -p "$CHROOT/etc/qemu"
+    cat > "$CHROOT/etc/qemu/qemu-ga.conf" <<'QGA_EOF'
+# Managed by Generic-OS installer — disable arbitrary host exec/file RPCs on installed systems
+[general]
+block-rpcs = guest-exec,guest-exec-status,guest-file-open,guest-file-read,guest-file-write,guest-file-seek,guest-file-flush,guest-file-close,guest-set-user-password
+QGA_EOF
+    chmod 0644 "$CHROOT/etc/qemu/qemu-ga.conf"
+fi
+chmod 0600 "$CHROOT"/boot/initrd.img-* 2>/dev/null || true
 EOF
 chmod 755 "$HELPER"
 echo "0860: offline-safe calamares-bootloader-config installed"
 
-# calamares-sources-final hardcodes "main non-free-firmware" when it writes
-# the installed system's /etc/apt/sources.list — but this image ships contrib
-# (steam) and non-free (nvidia-driver) packages, which would then NEVER see
-# updates. Widen the components to match the ISO's archive areas.
+# Harden upstream Calamares helpers (CHROOT tail -n1 + non-root guard) so a
+# stale calamares mount can never make a helper operate on "/".
+for h in /usr/share/calamares/helpers/calamares-sources-final \
+         /usr/share/calamares/helpers/calamares-dpkg-unsafe-io \
+         /usr/share/calamares/helpers/calamares-sources-media; do
+  [ -f "$h" ] || continue
+  if grep -q '^CHROOT=' "$h" && ! grep -q 'CHROOT" != "/"' "$h"; then
+    awk '
+      /^CHROOT=/ && !done {
+        line = $0
+        if (line !~ /tail -n1/) {
+          sub(/\)$/, " | tail -n1)", line)
+          sub(/`$/, " | tail -n1`", line)
+        }
+        print line
+        print "[ -n \"$CHROOT\" ] && [ -d \"$CHROOT\" ] && [ \"$CHROOT\" != \"/\" ] || exit 1"
+        done = 1
+        next
+      }
+      { print }
+    ' "$h" > "$h.tmp" && chmod 755 "$h.tmp" && mv "$h.tmp" "$h"
+    echo "0860: hardened CHROOT guard in $(basename "$h")"
+  fi
+done
+
+# calamares-sources-final hardcodes "main non-free-firmware" and plain http://
+# when it writes the installed system's /etc/apt/sources.list — widen components
+# to match the ISO (contrib + non-free), upgrade Debian URLs to https://, and
+# belt-and-braces remove live-only autologin/unsafe-io files from $CHROOT.
 SRCFINAL=/usr/share/calamares/helpers/calamares-sources-final
 if [ -f "$SRCFINAL" ]; then
-  sed -i 's/ main non-free-firmware$/ main contrib non-free non-free-firmware/' "$SRCFINAL"
+  sed -i \
+    -e 's/ main non-free-firmware$/ main contrib non-free non-free-firmware/' \
+    -e 's#http://deb\.debian\.org#https://deb.debian.org#g' \
+    -e 's#http://security\.debian\.org#https://security.debian.org#g' \
+    "$SRCFINAL"
+  if ! grep -q 'zz-live-autologin\.conf' "$SRCFINAL"; then
+    # Insert target finalization BEFORE any trailing `exit 0` (Debian trixie's
+    # calamares-sources-final ends with an explicit `exit 0` on its last line).
+    _fin_block="$(mktemp)"
+    cat > "$_fin_block" <<'FIN_EOF'
+# Generic-OS target finalization: strip live-only autologin/unsafe-io and lock
+# down qemu-guest-agent RPCs on installed systems (kept open ONLY on Live ISO
+# for automated boot validation).
+rm -f \
+  "$CHROOT/etc/sddm.conf.d/zz-live-autologin.conf" \
+  "$CHROOT/etc/live/config.conf.d/zz-username.conf" \
+  "$CHROOT/etc/dpkg/dpkg.cfg.d/calamares-force-unsafe-io"
+if [ -d "$CHROOT/etc" ]; then
+  mkdir -p "$CHROOT/etc/qemu"
+  cat > "$CHROOT/etc/qemu/qemu-ga.conf" <<'QGA_EOF'
+# Managed by Generic-OS installer — disable arbitrary host exec/file RPCs on installed systems
+[general]
+block-rpcs = guest-exec,guest-exec-status,guest-file-open,guest-file-read,guest-file-write,guest-file-seek,guest-file-flush,guest-file-close,guest-set-user-password
+QGA_EOF
+  chmod 0644 "$CHROOT/etc/qemu/qemu-ga.conf"
+fi
+FIN_EOF
+    awk -v blk="$_fin_block" '
+      {
+        lines[NR] = $0
+        if ($0 ~ /^exit[[:space:]]+0([[:space:]]|$)/) last_exit = NR
+      }
+      END {
+        for (i = 1; i <= NR; i++) {
+          if (last_exit && i == last_exit) {
+            print ""
+            while ((getline line < blk) > 0) print line
+            close(blk)
+          }
+          print lines[i]
+        }
+        if (!last_exit) {
+          print ""
+          while ((getline line < blk) > 0) print line
+          close(blk)
+        }
+      }
+    ' "$SRCFINAL" > "${SRCFINAL}.tmp" && chmod 755 "${SRCFINAL}.tmp" && mv "${SRCFINAL}.tmp" "$SRCFINAL"
+    rm -f "$_fin_block"
+  fi
   grep -q 'main contrib non-free non-free-firmware' "$SRCFINAL" \
-    && echo "0860: sources-final components widened (contrib + non-free)" \
+    && echo "0860: sources-final components widened + https + target finalization" \
     || echo "WARN: 0860 could not widen sources-final components (helper format changed?)"
 fi
+
+# Prevent Calamares from overwriting /EFI/BOOT/BOOTX64.EFI on dual-boot systems.
+find /etc/calamares /usr/share/calamares -name bootloader.conf 2>/dev/null \
+| while read -r bf; do
+    if grep -q '^[[:space:]]*installEFIFallback:' "$bf"; then
+      sed -i -E 's/^([[:space:]]*installEFIFallback:[[:space:]]*).*/\1false/' "$bf"
+    else
+      printf '\ninstallEFIFallback: false\n' >> "$bf"
+    fi
+    echo "0860: installEFIFallback: false set in $bf"
+  done
+
+# Ensure calamares itself is removed from the installed system.
+find /etc/calamares /usr/share/calamares -name packages.conf 2>/dev/null \
+| while read -r pf; do
+    if grep -q 'try_remove:' "$pf" && ! grep -Eq '^[[:space:]]*-[[:space:]]*calamares([[:space:]]|$)' "$pf"; then
+      awk '
+        /^[[:space:]]*try_remove:/ && !added {
+          print
+          match($0, /^[[:space:]]*/)
+          indent = substr($0, RSTART, RLENGTH)
+          print indent "  - calamares"
+          added = 1
+          next
+        }
+        { print }
+      ' "$pf" > "$pf.tmp" && mv "$pf.tmp" "$pf"
+      echo "0860: added calamares to try_remove in $pf"
+    fi
+  done

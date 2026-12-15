@@ -24,9 +24,51 @@ en systemd-timesyncd
 mkdir -p /etc/tmpfiles.d
 printf 'L+ /etc/resolv.conf - - - - ../run/systemd/resolve/stub-resolv.conf\n' \
   > /etc/tmpfiles.d/00-resolv-conf-stub.conf
-# Power management: harmless to enable; tlp only acts on battery hardware.
+# Power management: gate tlp to laptops (battery present) and thermald to Intel
+# CPUs via systemd drop-ins so universal ISOs never run laptop autosuspend on
+# desktops or Intel thermald on AMD Ryzen machines.
+mkdir -p /etc/systemd/system/tlp.service.d /etc/systemd/system/thermald.service.d
+cat > /etc/systemd/system/tlp.service.d/10-laptop-only.conf <<'EOF'
+[Unit]
+ConditionPathExistsGlob=/sys/class/power_supply/BAT*
+EOF
+cat > /etc/systemd/system/thermald.service.d/10-intel-only.conf <<'EOF'
+[Service]
+ExecCondition=/bin/grep -q GenuineIntel /proc/cpuinfo
+EOF
 en tlp
 en thermald
+# Security baseline daemons: active default-deny inbound firewall (ufw),
+# kernel audit trail, and shutdown-only security upgrades.
+en ufw
+if [ -f /etc/ufw/ufw.conf ]; then
+  sed -i -e 's/^ENABLED=.*/ENABLED=yes/' -e 's/^LOGLEVEL=.*/LOGLEVEL=low/' /etc/ufw/ufw.conf 2>/dev/null || true
+fi
+if [ -f /etc/default/ufw ]; then
+  sed -i 's/^DEFAULT_INPUT_POLICY=.*/DEFAULT_INPUT_POLICY="DROP"/' /etc/default/ufw 2>/dev/null || true
+fi
+en auditd
+en apparmor
+# IMPORTANT: Keep usbguard DISABLED on the live ISO so live-USB boots on
+# arbitrary hardware never block the user's keyboard or the live USB stick;
+# post-install `./local_setup.sh harden` generates rules from real hardware.
+systemctl disable usbguard.service 2>/dev/null || true
+if [ -f /opt/dotfiles/config/system/etc/apparmor.d/dotfiles-sandboxed-viewers ]; then
+  install -D -m 0644 /opt/dotfiles/config/system/etc/apparmor.d/dotfiles-sandboxed-viewers \
+    /etc/apparmor.d/dotfiles-sandboxed-viewers
+fi
+en unattended-upgrades
+mkdir -p /etc/apt/apt.conf.d
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Download-Upgradeable-Packages "1";
+APT::Periodic::AutocleanInterval "7";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+if [ -f /opt/dotfiles/config/system/etc/apt/apt.conf.d/50unattended-upgrades ]; then
+  install -m 0644 /opt/dotfiles/config/system/etc/apt/apt.conf.d/50unattended-upgrades \
+    /etc/apt/apt.conf.d/50unattended-upgrades
+fi
 # guest agent: activates only when a hypervisor virtio channel exists (VMs,
 # incl. the boot-validation harness); inert on bare metal. Its unit ships an
 # EMPTY [Install] section on trixie, so `systemctl enable` ALWAYS errors —

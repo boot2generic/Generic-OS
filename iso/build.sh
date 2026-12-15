@@ -115,16 +115,62 @@ clean() { ./auto/clean || true; rm -rf "${INC:?}/etc" "${INC:?}/usr" "${INC:?}/o
 
 stack_file() { case "$1" in dev) echo 30-dev;; security) echo 40-security;; gaming) echo 50-gaming;; *) return 1;; esac; }
 
-sync_dotfiles() {
+sync_dotfiles() {                   # $1=variant
+  local var="${1:-universal}"
   mkdir -p "$INC/etc" "$INC/usr" "$INC/opt/dotfiles"
-  # System drop-ins (/etc, /usr/local) baked verbatim. --delete wipes any
-  # stale staged kali/env files from a previous edition; we re-stage below.
-  rsync -a --delete "$REPO_DIR/config/system/etc/" "$INC/etc/"
-  rsync -a --delete "$REPO_DIR/config/system/usr/" "$INC/usr/"
-  rsync -a --delete \
-    --exclude='.git' --exclude='bundle/' \
-    --exclude='__pycache__/' --exclude='*.pyc' \
+  # System drop-ins (/etc, /usr/local) baked verbatim with root:root ownership
+  # and group/world-write stripped (immune to host umask/virtiofs mode drift).
+  rsync -a --delete --chown=root:root --chmod=Dg-w,Fg-w,o-w "$REPO_DIR/config/system/etc/" "$INC/etc/"
+  rsync -a --delete --chown=root:root --chmod=Dg-w,Fg-w,o-w "$REPO_DIR/config/system/usr/" "$INC/usr/"
+  rsync -a --delete --chown=root:root --chmod=Dg-w,Fg-w,o-w \
+    --exclude='.git' --exclude='bundle/' --exclude='.research/' \
+    --exclude='config/apps/.locks/' \
+    --exclude='__pycache__/' --exclude='*.pyc' --exclude='*.log' \
+    --exclude='/diagnostic.sh' --exclude='/fix-wayland.sh' --exclude='/preflight-wayland.sh' \
     "$REPO_DIR/" "$INC/opt/dotfiles/"
+
+  # Ensure staged system helper scripts are executable even if rsynced from a
+  # filesystem that stripped mode bits.
+  chmod 0755 \
+    "$INC/usr/local/bin/cyberpunk-dock-handler.sh" \
+    "$INC/usr/local/lib/dotfiles/seclog-append" \
+    "$INC/usr/local/lib/dotfiles/critfile-hashes" \
+    "$INC/usr/local/lib/dotfiles/disk-boot-probe" \
+    "$INC/usr/local/lib/dotfiles/net-defense-probe" \
+    "$INC/usr/local/lib/dotfiles/allowlist-ledgerctl" \
+    "$INC/usr/local/lib/dotfiles/nvidia-open-dkms-compat.sh" \
+    "$INC/usr/lib/systemd/system-sleep/cyberpunk-suspend.sh" \
+    "$INC/opt/dotfiles/config/conky/capture_data.py" \
+    "$INC/opt/dotfiles/config/conky/inbound_data.py" \
+    "$INC/opt/dotfiles/config/conky/allowlists_data.py" \
+    "$INC/opt/dotfiles/config/conky/sectop.py" \
+    "$INC/opt/dotfiles/config/plasma/configure-power.sh" \
+    "$INC/opt/dotfiles/config/plasma/configure-steam-wayland.sh" \
+    "$INC/opt/dotfiles/config/plasma/sync-lockscreen-wallpaper.py" \
+    "$INC/opt/dotfiles/config/plasma/kscreen-baseline.py" \
+    "$INC/opt/dotfiles/config/i3/scripts/toggle-notes.sh" \
+    "$INC/opt/dotfiles/config/i3/scripts/power-policy.sh" \
+    "$INC/opt/dotfiles/config/i3/scripts/toggle-sectop.sh" \
+    "$INC/opt/dotfiles/config/polybar/scripts/security-status.sh" \
+    "$INC/opt/dotfiles/config/plasma/securitypanel/auto_baseline.py" \
+    "$INC/opt/dotfiles/scripts/egress-lan-ctl.sh" \
+    "$INC/opt/dotfiles/scripts/yubikey-pam.sh" \
+    "$INC/opt/dotfiles/scripts/sandbox-run.sh" \
+    "$INC/opt/dotfiles/scripts/usbguard-ctl.sh" \
+    "$INC/opt/dotfiles/scripts/secureboot-mok.sh" \
+    "$INC/opt/dotfiles/scripts/policy-auth.sh" \
+    "$INC/opt/dotfiles/scripts/forensic-scan.sh" \
+    "$INC/opt/dotfiles/scripts/notes-ctl.sh" \
+    "$INC/opt/dotfiles/scripts/security-audit.sh" \
+    "$INC/opt/dotfiles/scripts/install-ai-tools.sh" \
+    2>/dev/null || true
+
+  # Stage NVIDIA Wayland environment drop-in ONLY on the nvidia variant;
+  # shipping __GLX_VENDOR_LIBRARY_NAME=nvidia on universal (AMD/Intel) ISOs
+  # breaks GLX/EGL initialization.
+  if [[ "$var" != nvidia ]]; then
+    rm -f "$INC/etc/environment.d/95-nvidia-wayland.conf"
+  fi
 
   # Do NOT pre-bake the app apt-source descriptors from config/system: they're
   # templates the apps adapter deploys itself (with $(distro_codename)
@@ -162,6 +208,16 @@ EOF
   # install too; removed from the image by 9999-cleanup.
   mkdir -p "$INC_BP/etc/dpkg/dpkg.cfg.d"
   printf 'force-unsafe-io\n' > "$INC_BP/etc/dpkg/dpkg.cfg.d/force-unsafe-io"
+
+  # Stage NVIDIA open DKMS Linux 6.12.100+ pci_resize_resource compat shim BEFORE
+  # package installation so DKMS postinst succeeds even on Debian 13 6.12.117+.
+  if [[ -f "$REPO_DIR/config/system/etc/dkms/nvidia-current-open.conf" \
+        && -f "$REPO_DIR/config/system/usr/local/lib/dotfiles/nvidia-open-dkms-compat.sh" ]]; then
+    install -D -m 0644 "$REPO_DIR/config/system/etc/dkms/nvidia-current-open.conf" \
+      "$INC_BP/etc/dkms/nvidia-current-open.conf"
+    install -D -m 0755 "$REPO_DIR/config/system/usr/local/lib/dotfiles/nvidia-open-dkms-compat.sh" \
+      "$INC_BP/usr/local/lib/dotfiles/nvidia-open-dkms-compat.sh"
+  fi
 }
 
 stage_lists() {                     # $1=stacks  $2=variant
@@ -197,9 +253,9 @@ stage_backports() {                 # $1=BACKPORTS
   return 0
 }
 
-stage_env() {                       # $1=edition $2=app-tiers $3=kali-tools $4=backports $5=gaming
-  printf 'EDITION=%s\nAPPS_TIERS=%s\nKALI_TOOLS=%s\nBACKPORTS=%s\nGAMING=%s\nSUITE=%s\n' \
-    "$1" "${2:-}" "${3:-0}" "${4:-0}" "${5:-0}" "$DEBIAN_SUITE" > "$INC/etc/dotfiles-iso.env"
+stage_env() {                       # $1=edition $2=app-tiers $3=kali-tools $4=backports $5=gaming $6=variant
+  printf 'EDITION=%s\nAPPS_TIERS=%s\nKALI_TOOLS=%s\nBACKPORTS=%s\nGAMING=%s\nVARIANT=%s\nSUITE=%s\n' \
+    "$1" "${2:-}" "${3:-0}" "${4:-0}" "${5:-0}" "${6:-universal}" "$DEBIAN_SUITE" > "$INC/etc/dotfiles-iso.env"
 }
 
 build_one() {                       # $1=edition  [$2=variant (default: all)]
@@ -216,8 +272,8 @@ build_one() {                       # $1=edition  [$2=variant (default: all)]
     printf '%s\n%s═══ %s / %s  (suite=%s)  stacks:[%s] kali:%s ═══%s\n' \
       "" "$c_b" "$e" "$v" "$DEBIAN_SUITE" "$STACKS" "$KALI_REPO" "$c_0"
     say "[1/5] cleaning previous build state…";            ./auto/clean || true
-    say "[2/5] syncing dotfiles into chroot tree…";        sync_dotfiles
-    say "[3/5] staging package lists + Kali/backports/extras…"; stage_lists "$STACKS" "$v"; stage_kali "$KALI_REPO" "$KALI_TOOLS"; stage_backports "$BACKPORTS"; stage_env "$e" "$APPS_TIERS" "$KALI_TOOLS" "$BACKPORTS" "$gaming"
+    say "[2/5] syncing dotfiles into chroot tree…";        sync_dotfiles "$v"
+    say "[3/5] staging package lists + Kali/backports/extras…"; stage_lists "$STACKS" "$v"; stage_kali "$KALI_REPO" "$KALI_TOOLS"; stage_backports "$BACKPORTS"; stage_env "$e" "$APPS_TIERS" "$KALI_TOOLS" "$BACKPORTS" "$gaming" "$v"
     say "[4/5] lb config (resolving live-build tree)…";    EDITION="$e" VARIANT="$v" ./auto/config
     say "[5/5] lb build — the long stage: bootstrap → packages → hooks → squashfs → ISO"
     say "      (progress streams below + heartbeat every 30s; full log: iso/build.log)"

@@ -1,7 +1,13 @@
 # Pin Kali low so it NEVER auto-upgrades Debian packages (no frankendebian).
-# Priority 100: Debian (500) always wins for shared packages; Kali-only
+# Core OS, desktop, GPU, kernel, and C library families are hard-blocked (-1)
+# from Kali so a broken dependency pull can never replace Debian base packages.
+# Priority 50 default: Debian (500) always wins for shared packages; Kali-only
 # tools still install on explicit `apt install <tool>`. Staged to
 # /etc/apt/preferences.d/kali-pin.
+Package: linux-* libc6* libc-bin* systemd* libsystemd* udev* libudev* dbus* polkit* sudo* openssh* openssl* libssl* gnupg* apt* dpkg* nvidia-* libnvidia-* xserver-* plasma-* kwin* libkwin* qt6-* libqt6* kf6-* libkf6* mesa-* libgl* libegl* libvulkan* pipewire* wireplumber* sddm*
+Pin: release o=Kali
+Pin-Priority: -1
+
 Package: *
 Pin: release o=Kali
-Pin-Priority: 100
+Pin-Priority: 50

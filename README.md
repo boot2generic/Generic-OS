@@ -6,7 +6,12 @@ install boots into a fully configured machine and **installs with zero internet*
 
 The build host (online) pulls the latest software and bakes it into the image;
 the resulting ISOs need no network during installation. Targeted at **security
-research, development, and gaming**, shipped as selectable editions.
+research, development, and gaming**, shipped as selectable editions — with the
+37-check `org.dotfiles.securitypanel` desktop HUD, `sectop` terminal console,
+and Bubblewrap `sbx` sandbox baked in. Live-USB boots deliberately keep
+`usbguard.service` disabled (and strip build-host policy/MOK private keys) so
+unknown hardware never locks out keyboards; run `./local_setup.sh harden` after
+installing to arm the full defense-in-depth stack on your hardware.
 
 ## How it works
 The builder uses Debian `live-build` to fully provision a live system, then ships

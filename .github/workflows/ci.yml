@@ -8,9 +8,12 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   lint:
-    name: shellcheck + python syntax
+    name: shellcheck + python syntax + security audit
     runs-on: ubuntu-latest
     container: debian:trixie
     steps:
@@ -18,7 +21,9 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates shellcheck python3
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: true
       - name: shellcheck (severity warning+; SC2015-style notes stay advisory)
         run: |
           # Hooks listed EXPLICITLY (no glob): a glob silently matches fewer
@@ -45,6 +50,11 @@ jobs:
             iso/config/hooks/normal/9999-cleanup.hook.chroot
       - name: python syntax
         run: python3 -m py_compile iso/validate-boot.py
+      - name: dotfiles security-by-design audit
+        run: |
+          if [ -x dotfiles/scripts/security-audit.sh ]; then
+            ./dotfiles/scripts/security-audit.sh --ci --skip-drift
+          fi
 
   packages:
     name: package lists resolve on trixie
@@ -58,6 +68,6 @@ jobs:
           sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' \
             /etc/apt/sources.list.d/debian.sources
           apt-get update
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: check-packages
         run: ./iso/check-packages.sh

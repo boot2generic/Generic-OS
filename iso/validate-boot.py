@@ -236,8 +236,16 @@ def main():
         check(bool(qga_run(qga, "getent passwd generic")[1].strip()),
               "live user is 'generic' (LIVE_USERNAME applied)",
               "live user 'generic' missing — LIVE_USERNAME not applied (0800 hook)")
-        check(has_proc("conky"), "conky is running (system monitor overlay wired)",
-              "conky NOT running (autostart/apply-theme?)")
+        live_uid = qga_run(qga, f"stat -c %u {home} 2>/dev/null")[1].strip() or "1000"
+        sp_running = bool(
+            qga_run(qga, "pgrep -f 'securitypanel/poller\\.py'")[1].strip()
+            or qga_run(
+                qga,
+                f"XDG_RUNTIME_DIR=/run/user/{live_uid} runuser -u $(stat -c %U {home} 2>/dev/null || echo generic) -- systemctl --user is-active dotfiles-security-panel.service 2>/dev/null",
+            )[1].strip() == "active"
+        )
+        check(sp_running, "dotfiles-security-panel poller is running (Plasma security widget wired)",
+              "dotfiles-security-panel poller NOT running (systemd user service / poller.py?)")
         check(not has_proc("plasma-welcome"), "Welcome Center suppressed (kded module disabled)",
               "plasma-welcome is running — kded6rc suppression not effective")
         check(bool(qga_run(qga, f"test -s {home}/.zshrc && echo y")[1].strip()),
@@ -255,11 +263,16 @@ def main():
         cs = qga_run(qga, f"grep -i colorscheme {home}/.config/kdeglobals 2>/dev/null")[1].strip()
         check("cyberpunk" in cs.lower(), f"cyberpunk color scheme applied ({cs or 'n/a'})",
               f"cyberpunk color scheme not found in kdeglobals ({cs or 'n/a'})", warn=True)
-        check(bool(qga_run(qga, f"ls {home}/.config/autostart/conky.desktop 2>/dev/null")[1].strip()),
-              "autostart entry present: conky.desktop",
-              "autostart/conky.desktop missing in home")
-        check(bool(qga_run(qga, "command -v conky")[1].strip()),
-              "conky binary installed", "conky binary NOT installed (add conky-all)")
+        check(bool(qga_run(qga, f"test -s {home}/.local/share/plasma/plasmoids/org.dotfiles.securitypanel/metadata.json && echo y")[1].strip()),
+              "security panel plasmoid installed (~/.local/share/plasma/plasmoids/org.dotfiles.securitypanel)",
+              "org.dotfiles.securitypanel metadata.json missing in home")
+        sp_json_ok = bool(qga_run(
+            qga,
+            f"python3 -c 'import json; d=json.load(open(\"/run/user/{live_uid}/dotfiles/security-panel.json\")); assert \"capture\" in d and isinstance(d.get(\"health\"), list); print(\"ok\")' 2>/dev/null"
+        )[1].strip())
+        check(sp_json_ok,
+              f"security panel telemetry valid (/run/user/{live_uid}/dotfiles/security-panel.json: capture + health)",
+              f"security-panel.json missing/invalid in /run/user/{live_uid}/dotfiles/", warn=True)
         check(bool(qga_run(qga, f"test -s {home}/.config/wallpaper/wallpaper.png && echo y")[1].strip()),
               "wallpaper image present (~/.config/wallpaper/wallpaper.png)",
               "wallpaper.png missing/empty in home (generator/download failed)")

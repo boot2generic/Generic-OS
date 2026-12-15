@@ -78,12 +78,24 @@ done
 # that rewrites them in the user's own home and removes itself.
 cat > /etc/skel/.local/bin/fix-home-paths.sh <<'EOF'
 #!/bin/sh
-# One-shot (autostarted at first login): replace build-time /etc/skel paths
-# with this user's real home in configs copied from skel, then self-remove.
+# One-shot (autostarted at first login): replace build-time /etc/skel and
+# runtime-dir paths with this user's real paths in configs copied from skel,
+# then self-remove.
+UID_NUM="$(id -u)"
 for f in "$HOME/.config/kscreenlockerrc" \
-         "$HOME/.vscode-oss/extensions/extensions.json"; do
+         "$HOME/.vscode-oss/extensions/extensions.json" \
+         "$HOME/.config/systemd/user/dotfiles-security-panel.service" \
+         "$HOME/.config/systemd/user/dotfiles-auto-baseline.service" \
+         "$HOME/.local/share/dotfiles/securitypanel/seed-placement.sh"; do
   [ -f "$f" ] && sed -i "s|/etc/skel|$HOME|g" "$f" 2>/dev/null
 done
+dc="$HOME/.local/share/plasma/plasmoids/org.dotfiles.securitypanel/contents/ui/dataconstants.qml"
+if [ -f "$dc" ]; then
+  sed -i -E \
+    -e "s|/run/user/[0-9]+|/run/user/$UID_NUM|g" \
+    -e "s|@XDG_RUNTIME_DIR@|/run/user/$UID_NUM|g" \
+    "$dc" 2>/dev/null
+fi
 rm -f "$HOME/.config/autostart/00-fix-home-paths.desktop" "$HOME/.local/bin/fix-home-paths.sh"
 EOF
 chmod 755 /etc/skel/.local/bin/fix-home-paths.sh
@@ -93,12 +105,63 @@ Type=Application
 Name=First-login home path fixup
 Exec=sh -c '~/.local/bin/fix-home-paths.sh'
 OnlyShowIn=KDE;
+X-KDE-autostart-phase=0
 EOF
+
+# If seed-placement.sh exists in skel, ensure it triggers fix-home-paths.sh
+# first in case autostart ordering runs seed-placement before phase-0 finishes.
+SEED_SKEL="/etc/skel/.local/share/dotfiles/securitypanel/seed-placement.sh"
+if [ -f "$SEED_SKEL" ] && ! grep -q 'fix-home-paths\.sh' "$SEED_SKEL"; then
+  awk '
+    NR == 1 { print; print "[ -x \"$HOME/.local/bin/fix-home-paths.sh\" ] && \"$HOME/.local/bin/fix-home-paths.sh\" || true"; next }
+    { print }
+  ' "$SEED_SKEL" > "${SEED_SKEL}.tmp"
+  mv "${SEED_SKEL}.tmp" "$SEED_SKEL"
+  chmod 755 "$SEED_SKEL"
+fi
+
+# Strip any stale X11-forcing SDDM drop-in left by build-time deploy.
+rm -f /etc/sddm.conf.d/20-displayserver-x11.conf
+
+# Grant narrow read-only telemetry sudoers to %sudo (instead of build user lbbuild)
+# so the Plasma security panel works for both the live user and installed users.
+mkdir -p /etc/sudoers.d
+cat > /etc/sudoers.d/dotfiles-net.tmp <<'EOF'
+# Narrow read-only socket/integrity telemetry for dotfiles security panel
+Defaults!/usr/bin/ss, /usr/local/lib/dotfiles/critfile-hashes, /usr/local/lib/dotfiles/disk-boot-probe, /usr/local/lib/dotfiles/net-defense-probe !syslog, !pam_session
+%sudo ALL=(root) NOPASSWD: \
+  /usr/bin/ss -ta -nip, \
+  /usr/bin/ss -ua -nip, \
+  /usr/bin/ss -wa -nip, \
+  /usr/bin/ss -tl -nlp, \
+  /usr/bin/ss -ul -nlp, \
+  /usr/local/lib/dotfiles/critfile-hashes, \
+  /usr/local/lib/dotfiles/disk-boot-probe, \
+  /usr/local/lib/dotfiles/net-defense-probe
+EOF
+chmod 0440 /etc/sudoers.d/dotfiles-net.tmp
+visudo -cf /etc/sudoers.d/dotfiles-net.tmp
+mv -f /etc/sudoers.d/dotfiles-net.tmp /etc/sudoers.d/dotfiles-net
 
 missing=0
 for f in /etc/skel/.zshrc \
          /etc/skel/.config/kdeglobals \
-         /etc/skel/.config/autostart/conky.desktop \
+         /etc/skel/.config/plasma/configure-power.sh \
+         /etc/skel/.config/plasma/sync-lockscreen-wallpaper.py \
+         /etc/skel/.config/plasma/kscreen-baseline.py \
+         /etc/skel/.config/systemd/user/dotfiles-wallpaper-sync.path \
+         /etc/skel/.config/conky/capture_data.py \
+         /etc/skel/.config/conky/inbound_data.py \
+         /etc/skel/.config/conky/allowlists_data.py \
+         /etc/skel/.config/conky/sectop.py \
+         /etc/skel/.local/bin/sectop \
+         /etc/skel/.local/share/dotfiles/sandbox-run.sh \
+         /etc/skel/.local/bin/sbx \
+         /etc/skel/.local/share/plasma/plasmoids/org.dotfiles.securitypanel/metadata.json \
+         /etc/skel/.local/share/dotfiles/securitypanel/poller.py \
+         /etc/skel/.local/share/dotfiles/securitypanel/auto_baseline.py \
+         /etc/skel/.config/systemd/user/dotfiles-security-panel.service \
+         /etc/skel/.config/systemd/user/dotfiles-auto-baseline.service \
          /etc/skel/.config/alacritty/alacritty.toml \
          /etc/skel/.config/wallpaper/wallpaper.png; do
   [ -s "$f" ] || { echo "FATAL: deploy did not produce $f"; missing=1; }
@@ -144,3 +207,13 @@ find /etc/calamares /usr/share/calamares -name users.conf 2>/dev/null \
     fi
     echo "0200: user shell=/usr/bin/zsh set in $f"
   done
+
+# Compile zero-arg ELF security-log rotation helper when gcc + source are staged
+if [ -f /usr/local/lib/dotfiles/dotfiles-seclog-rotate.c ] && command -v gcc >/dev/null 2>&1; then
+  gcc -O2 -Wall -Wextra -Werror -fPIE -pie -Wl,-z,relro,-z,now \
+    /usr/local/lib/dotfiles/dotfiles-seclog-rotate.c \
+    -o /usr/local/lib/dotfiles/dotfiles-seclog-rotate
+  chown root:root /usr/local/lib/dotfiles/dotfiles-seclog-rotate
+  chmod 0700 /usr/local/lib/dotfiles/dotfiles-seclog-rotate
+  rm -f /usr/local/lib/dotfiles/dotfiles-seclog-rotate.c
+fi

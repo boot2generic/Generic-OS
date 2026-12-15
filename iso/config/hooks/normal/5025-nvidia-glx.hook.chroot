@@ -33,10 +33,13 @@ done
 update-initramfs -u
 
 # Verify the initramfs actually embeds the driver (regression guard for the
-# name-resolution failure that shipped initrds with nouveau only).
+# name-resolution failure that shipped initrds with nouveau only). Capture to a
+# variable instead of piping into `grep -q` to avoid SIGPIPE under pipefail.
 initrd=$(ls -1t /boot/initrd.img-* | head -1)
-if lsinitramfs "$initrd" | grep -q 'nvidia-current.*\.ko'; then
-  echo "5025: nvidia-current modules embedded in $initrd"
-else
-  echo "FATAL: $initrd contains no nvidia-current modules"; exit 1
-fi
+initrd_ls=$(lsinitramfs "$initrd" 2>/dev/null || true)
+case "$initrd_ls" in
+  *nvidia-current*.ko*)
+    echo "5025: nvidia-current modules embedded in $initrd" ;;
+  *)
+    echo "FATAL: $initrd contains no nvidia-current modules"; exit 1 ;;
+esac

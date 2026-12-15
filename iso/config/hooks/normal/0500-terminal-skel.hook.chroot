@@ -3,8 +3,12 @@
 # nerd fonts. Reuses local_setup.sh's terminal stage as the build user.
 # --no-nix per project decision; plugin pre-warm is best-effort.
 set -e
+# Revoke throwaway lbbuild NOPASSWD:ALL sudo BEFORE fetching/syncing third-party
+# shell/tmux/neovim plugins (0150 already set lbbuild's shell to zsh and apt
+# already installed starship, so terminal_phase --no-nix needs zero root).
+rm -f /etc/sudoers.d/lbbuild
 runuser -u lbbuild -- env HOME=/etc/skel DOTFILES_NO_LOCAL=1 \
-  /opt/dotfiles/local_setup.sh terminal --plasma --no-nix --no-gpu || true
+  /opt/dotfiles/local_setup.sh terminal --plasma --no-nix --no-gpu --no-sudo || true
 
 # The whole stage is best-effort (|| true) so a plugin pre-warm failure can't
 # abort the build — but a TOTAL failure (nothing landed in skel) would ship an

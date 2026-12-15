@@ -19,8 +19,13 @@ set -euo pipefail
 ISO_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$ISO_DIR/.." && pwd)"
 cd "$ISO_DIR"
+# shellcheck source=/dev/null
+. ./config.env
 IMAGE="generic-os-build"
 INC="config/includes.chroot"
+CTX=""
+cleanup_ctx() { [ -n "${CTX:-}" ] && rmdir "$CTX" 2>/dev/null || true; }
+trap cleanup_ctx EXIT INT TERM
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo — the runtime + live-build need root: sudo ./container-build.sh $*"; exit 1; }
 
@@ -66,22 +71,23 @@ echo "[container] runtime: $RT"
 # Build the build-image from an inline Containerfile. An empty build context
 # (mktemp dir) avoids tarring the whole iso/ tree (chroot/, out/, …) to the
 # runtime — the image COPYs nothing; the project is bind-mounted at run time.
-echo "[container] building image '$IMAGE' (Debian trixie + live-build toolchain)…"
+echo "[container] building image '$IMAGE' (Debian ${DEBIAN_SUITE} + live-build toolchain)…"
 CTX="$(mktemp -d)"
-"$RT" build -t "$IMAGE" -f - "$CTX" <<'CONTAINERFILE'
-FROM debian:trixie
+"$RT" build -t "$IMAGE" -f - "$CTX" <<CONTAINERFILE
+FROM debian:${DEBIAN_SUITE}
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      live-build debootstrap squashfs-tools xorriso \
-      dosfstools mtools e2fsprogs file \
-      rsync gpg curl ca-certificates git apt-utils \
+RUN apt-get update \\
+ && apt-get install -y --no-install-recommends \\
+      live-build debootstrap squashfs-tools xorriso \\
+      dosfstools mtools e2fsprogs file \\
+      rsync gpg curl ca-certificates git apt-utils \\
  && rm -rf /var/lib/apt/lists/*
 # The repo is bind-mounted (host-owned) — let container root operate on it.
 RUN git config --global --add safe.directory '*'
 WORKDIR /project/iso
 CONTAINERFILE
 rmdir "$CTX" 2>/dev/null || true
+CTX=""
 
 # Run the build inside the container.
 #   --privileged: live-build needs mount, debootstrap chroot, and loop devices.

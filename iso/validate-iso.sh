@@ -55,12 +55,20 @@ structural(){  # $1=iso
   fi
 }
 
+_ACTIVE_SQ=""
+_ACTIVE_MNT=""
+_cleanup_mounts() {
+  [ -n "$_ACTIVE_SQ" ]  && { umount "$_ACTIVE_SQ"  2>/dev/null || true; rmdir "$_ACTIVE_SQ"  2>/dev/null || true; _ACTIVE_SQ=""; }
+  [ -n "$_ACTIVE_MNT" ] && { umount "$_ACTIVE_MNT" 2>/dev/null || true; rmdir "$_ACTIVE_MNT" 2>/dev/null || true; _ACTIVE_MNT=""; }
+}
+trap _cleanup_mounts EXIT INT TERM
+
 content(){  # $1=iso $2=edition $3=variant
   local iso="$1" ed="$2" var="$3" mnt sq sqfs
   if [ "$(id -u)" != 0 ]; then w "not root — skipping content checks (re-run: sudo $0)"; return; fi
   mnt=$(mktemp -d); sq=$(mktemp -d)
-  # shellcheck disable=SC2064
-  trap "umount '$sq' 2>/dev/null||true; umount '$mnt' 2>/dev/null||true; rmdir '$sq' '$mnt' 2>/dev/null||true" RETURN
+  _ACTIVE_MNT="$mnt"; _ACTIVE_SQ="$sq"
+  trap _cleanup_mounts RETURN
   mount -o loop,ro "$iso" "$mnt" 2>/dev/null || { f "could not mount ISO"; return; }
   ls "$mnt"/EFI/boot/boot*.efi >/dev/null 2>&1 && p "UEFI boot image (/EFI/boot/*.efi)" || w "no /EFI/boot/*.efi (UEFI boot may be unavailable)"
   sqfs=$(find "$mnt" -name 'filesystem.squashfs' 2>/dev/null | head -1)
@@ -122,7 +130,32 @@ content(){  # $1=iso $2=edition $3=variant
   # WARNs in the build log — catch it here too. keepassxc is in every edition.
   chk_pkg_opt "$sq" keepassxc "keepassxc (tier-1 app bake sentinel)"
   chk_file "$sq" etc/skel/.config/kdeglobals
-  chk_file "$sq" etc/skel/.config/autostart/conky.desktop      # regression guard (the old 0200 bug)
+  chk_file "$sq" etc/skel/.config/plasma/configure-power.sh
+  chk_file "$sq" etc/skel/.config/plasma/sync-lockscreen-wallpaper.py
+  chk_file "$sq" etc/skel/.config/plasma/kscreen-baseline.py
+  chk_file "$sq" etc/skel/.config/conky/capture_data.py
+  chk_file "$sq" etc/skel/.config/conky/inbound_data.py
+  chk_file "$sq" etc/skel/.config/conky/allowlists_data.py
+  chk_file "$sq" etc/skel/.config/conky/sectop.py
+  chk_file "$sq" etc/skel/.local/bin/sectop
+  chk_file "$sq" etc/skel/.local/share/dotfiles/sandbox-run.sh
+  chk_file "$sq" etc/skel/.local/bin/sbx
+  chk_file "$sq" etc/apparmor.d/dotfiles-sandboxed-viewers
+  chk_absent "$sq" etc/usbguard/rules.conf
+  chk_absent "$sq" etc/dotfiles/u2f_keys
+  chk_file "$sq" etc/skel/.local/share/plasma/plasmoids/org.dotfiles.securitypanel/metadata.json
+  chk_file "$sq" etc/skel/.local/share/dotfiles/securitypanel/poller.py
+  chk_file "$sq" etc/skel/.local/share/dotfiles/securitypanel/auto_baseline.py
+  chk_file "$sq" etc/skel/.config/systemd/user/dotfiles-security-panel.service
+  chk_file "$sq" etc/skel/.config/systemd/user/dotfiles-auto-baseline.service
+  chk_file "$sq" usr/local/lib/dotfiles/critfile-hashes
+  chk_file "$sq" usr/local/lib/dotfiles/disk-boot-probe
+  chk_file "$sq" usr/local/lib/dotfiles/net-defense-probe
+  chk_file "$sq" usr/local/lib/dotfiles/nvidia-open-dkms-compat.sh
+  chk_absent "$sq" etc/skel/.config/autostart/conky.desktop
+  chk_absent "$sq" usr/bin/conky
+  chk_absent "$sq" etc/skel/.config/conky/baseline-usb.txt
+  chk_absent "$sq" etc/skel/.config/conky/anchor-usb.txt
   chk_file "$sq" etc/skel/.config/alacritty/alacritty.toml
   # Branding (0850 hook): Welcome Center suppressed; Calamares says Generic OS.
   # The kded6rc module disable is the one that actually works on trixie (the
