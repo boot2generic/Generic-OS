@@ -220,26 +220,33 @@ content(){  # $1=iso $2=edition $3=variant
   if [ "$var" = nvidia ]; then
     chk_pkg "$sq" nvidia-driver "NVIDIA driver"
     chk_grep "$sq" etc/default/grub 'nvidia-drm.modeset=1'
-    # glx alternative must point at nvidia — live-build's stock 5020 hook
-    # resets it to mesa-diverted, which strips the nouveau blacklist + modprobe
-    # alias + modules-load slave links (driver dormant on real hardware).
-    # The 5025 hook re-points it; these catch a regression.
-    if [ "$(readlink "$sq/etc/alternatives/glx" 2>/dev/null)" = /usr/lib/nvidia ]; then
-      p "glx alternative -> /usr/lib/nvidia"
+    if [ -L "$sq/etc/alternatives/glx" ]; then
+      # Legacy Debian 550 glx-alternative-nvidia layout
+      if [ "$(readlink "$sq/etc/alternatives/glx" 2>/dev/null)" = /usr/lib/nvidia ]; then
+        p "glx alternative -> /usr/lib/nvidia"
+      else
+        f "glx alternative is '$(readlink "$sq/etc/alternatives/glx" 2>/dev/null || echo none)' (want /usr/lib/nvidia — 5025 hook)"
+      fi
+      [ -L "$sq/etc/modprobe.d/nvidia-blacklists-nouveau.conf" ] \
+        && p "nouveau blacklisted (/etc/modprobe.d/nvidia-blacklists-nouveau.conf)" \
+        || f "nouveau NOT blacklisted (glx slave link missing)"
+      [ -L "$sq/etc/modprobe.d/nvidia.conf" ] \
+        && p "nvidia modprobe alias conf present" \
+        || f "/etc/modprobe.d/nvidia.conf missing (modprobe nvidia won't resolve)"
+      chk_grep "$sq" etc/initramfs-tools/modules 'nvidia-current'
     else
-      f "glx alternative is '$(readlink "$sq/etc/alternatives/glx" 2>/dev/null || echo none)' (want /usr/lib/nvidia — 5025 hook)"
+      # Official NVIDIA Debian 13 GLVND layout (nvidia-open 620.x+)
+      chk_pkg "$sq" nvidia-open "NVIDIA official open driver (nvidia-open)"
+      if [ -f "$sq/etc/modprobe.d/nvidia.conf" ] && grep -q 'blacklist nouveau' "$sq/etc/modprobe.d/nvidia.conf" 2>/dev/null; then
+        p "nouveau blacklisted (/etc/modprobe.d/nvidia.conf)"
+      else
+        f "nouveau NOT blacklisted (/etc/modprobe.d/nvidia.conf missing or incomplete)"
+      fi
+      chk_grep "$sq" etc/initramfs-tools/modules '^nvidia'
     fi
-    [ -L "$sq/etc/modprobe.d/nvidia-blacklists-nouveau.conf" ] \
-      && p "nouveau blacklisted (/etc/modprobe.d/nvidia-blacklists-nouveau.conf)" \
-      || f "nouveau NOT blacklisted (glx slave link missing)"
-    [ -L "$sq/etc/modprobe.d/nvidia.conf" ] \
-      && p "nvidia modprobe alias conf present" \
-      || f "/etc/modprobe.d/nvidia.conf missing (modprobe nvidia won't resolve)"
-    chk_grep "$sq" etc/initramfs-tools/modules 'nvidia-current'
     # KMS modeset must be forced on the DRM module directly (0600): the GRUB
-    # cmdline flag is keyed to module "nvidia-drm" but Debian's DKMS loads it
-    # as "nvidia-current-drm", so the flag doesn't apply and the installed
-    # system boots modeset=N → Plasma Wayland won't start (X11-only).
+    # cmdline flag is keyed to module "nvidia-drm" while Debian's legacy DKMS
+    # loads it as "nvidia-current-drm".
     if grep -q 'modeset=1' "$sq/etc/modprobe.d/nvidia-modeset.conf" 2>/dev/null; then
       p "nvidia KMS modeset forced via modprobe.d (Wayland works)"
     else
@@ -258,12 +265,12 @@ content(){  # $1=iso $2=edition $3=variant
       initrd_err=$(mktemp)
       initrd_ls=$(lsinitramfs "$mnt/live/initrd.img" 2>"$initrd_err")
       case "$initrd_ls" in
-        *nvidia-current*.ko*)
-          p "live initrd embeds nvidia-current modules" ;;
+        *nvidia.ko*|*nvidia-current*.ko*)
+          p "live initrd embeds NVIDIA kernel modules" ;;
         "")
           w "could not LIST the live initrd ($(tail -1 "$initrd_err" 2>/dev/null | cut -c1-70)) — module check inconclusive, re-run" ;;
         *)
-          f "live initrd has NO nvidia-current modules (initramfs built before 5025?)" ;;
+          f "live initrd has NO NVIDIA kernel modules (initramfs built before 5025?)" ;;
       esac
       rm -f "$initrd_err"
     else

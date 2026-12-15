@@ -16,19 +16,24 @@
 # modules listed by 0600 (an initramfs built before this hook lacks them).
 set -e
 dpkg -s nvidia-driver >/dev/null 2>&1 || { echo "no nvidia-driver; skip"; exit 0; }
-# nvidia-driver installed but no glx alternative = the alternatives layout
-# changed under us. A soft skip here would ship the driver-dormant image this
-# hook exists to prevent — fail the build instead.
-[ -e /etc/alternatives/glx ] || { echo "FATAL: nvidia-driver present but no glx alternative — glx-alternative-* layout changed?"; exit 1; }
 
-update-alternatives --quiet --set glx /usr/lib/nvidia
-ldconfig
-
-# Sanity: the slave links must exist now, else fail the build loudly rather
-# than ship another ISO with the driver dormant.
-for f in /etc/modprobe.d/nvidia-blacklists-nouveau.conf /etc/modprobe.d/nvidia.conf; do
-  [ -e "$f" ] || { echo "FATAL: $f missing after glx switch"; exit 1; }
-done
+if [ -e /etc/alternatives/glx ]; then
+  # Debian 550 glx-alternative-nvidia layout
+  update-alternatives --quiet --set glx /usr/lib/nvidia
+  ldconfig
+  for f in /etc/modprobe.d/nvidia-blacklists-nouveau.conf /etc/modprobe.d/nvidia.conf; do
+    [ -e "$f" ] || { echo "FATAL: $f missing after glx switch"; exit 1; }
+  done
+elif dpkg -s nvidia-kernel-open-dkms >/dev/null 2>&1; then
+  # Official NVIDIA 620+ GLVND layout (no glx-alternative diversion; nouveau
+  # blacklist lives directly in /etc/modprobe.d/nvidia.conf).
+  ldconfig
+  [ -f /etc/modprobe.d/nvidia.conf ] && grep -q 'blacklist nouveau' /etc/modprobe.d/nvidia.conf \
+    || { echo "FATAL: /etc/modprobe.d/nvidia.conf missing or does not blacklist nouveau"; exit 1; }
+else
+  echo "FATAL: nvidia-driver present but neither /etc/alternatives/glx nor nvidia-kernel-open-dkms found"
+  exit 1
+fi
 
 update-initramfs -u
 
@@ -38,8 +43,8 @@ update-initramfs -u
 initrd=$(ls -1t /boot/initrd.img-* | head -1)
 initrd_ls=$(lsinitramfs "$initrd" 2>/dev/null || true)
 case "$initrd_ls" in
-  *nvidia-current*.ko*)
-    echo "5025: nvidia-current modules embedded in $initrd" ;;
+  *nvidia.ko*|*nvidia-current*.ko*)
+    echo "5025: NVIDIA kernel modules embedded in $initrd" ;;
   *)
-    echo "FATAL: $initrd contains no nvidia-current modules"; exit 1 ;;
+    echo "FATAL: $initrd contains no NVIDIA kernel modules"; exit 1 ;;
 esac

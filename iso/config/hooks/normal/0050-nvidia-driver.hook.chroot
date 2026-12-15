@@ -1,0 +1,24 @@
+#!/bin/sh
+# NVIDIA variant only: install the latest official NVIDIA Debian 13 open driver
+# stack (`nvidia-open` 620.x+ with Wayland Explicit Sync & native Linux 6.12+
+# DKMS) from NVIDIA's signed repository staged by build.sh:stage_nvidia_repo.
+# Runs BEFORE 0100-multiarch.hook.chroot so gaming editions automatically pick
+# up matching :i386 NVIDIA libraries (`nvidia-driver-libs:i386`, etc.).
+set -e
+export DEBIAN_FRONTEND=noninteractive
+. /etc/dotfiles-iso.env 2>/dev/null || true
+[ "${VARIANT:-universal}" = nvidia ] || { echo "0050-nvidia: non-nvidia variant; skip"; exit 0; }
+
+apt-get update || echo "WARNING: 0050-nvidia: apt-get update had errors — continuing with available indices"
+
+cand="$(apt-cache policy nvidia-open 2>/dev/null | awk '/Candidate:/ {print $2; exit}')"
+if [ -n "$cand" ] && [ "$cand" != "(none)" ]; then
+  PKGS="nvidia-open libnvidia-egl-wayland1 nvidia-vulkan-icd"
+  echo "0050-nvidia: installing official NVIDIA driver stack ($cand): $PKGS"
+else
+  PKGS="nvidia-driver nvidia-driver-libs nvidia-smi nvidia-settings nvidia-suspend-common libnvidia-egl-wayland1 libnvidia-egl-gbm1 nvidia-persistenced"
+  echo "0050-nvidia: nvidia-open unavailable — falling back to Debian archive stack: $PKGS"
+fi
+
+apt-get install -y --no-install-recommends $PKGS
+apt-mark manual $PKGS 2>/dev/null || true

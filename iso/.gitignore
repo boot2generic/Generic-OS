@@ -43,6 +43,7 @@
 /config/hooks/*
 !/config/hooks/normal/
 /config/hooks/normal/*
+!/config/hooks/normal/0050-nvidia-driver.hook.chroot
 !/config/hooks/normal/0100-multiarch.hook.chroot
 !/config/hooks/normal/0150-build-user.hook.chroot
 !/config/hooks/normal/0200-deploy-skel.hook.chroot

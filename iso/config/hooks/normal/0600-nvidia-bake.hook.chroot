@@ -26,12 +26,14 @@ fi
 # it to mesa). initramfs-tools SILENTLY skips unresolvable names, so listing
 # bare names here shipped initrds without the driver. Use the real names.
 mods=/etc/initramfs-tools/modules
-if dpkg -s nvidia-kernel-dkms >/dev/null 2>&1; then
+if dpkg -s nvidia-kernel-open-dkms >/dev/null 2>&1; then
+  nv_mods="nvidia nvidia_modeset nvidia_uvm nvidia_drm"
+elif dpkg -s nvidia-kernel-dkms >/dev/null 2>&1; then
   nv_mods="nvidia-current nvidia-current-modeset nvidia-current-uvm nvidia-current-drm"
 elif dpkg -s nvidia-open-kernel-dkms >/dev/null 2>&1; then
   nv_mods="nvidia-current-open nvidia-current-open-modeset nvidia-current-open-uvm nvidia-current-open-drm"
 else
-  nv_mods="nvidia-current nvidia-current-modeset nvidia-current-uvm nvidia-current-drm nvidia-current-open nvidia-current-open-modeset nvidia-current-open-uvm nvidia-current-open-drm"
+  nv_mods="nvidia nvidia_modeset nvidia_uvm nvidia_drm nvidia-current nvidia-current-modeset nvidia-current-uvm nvidia-current-drm nvidia-current-open nvidia-current-open-modeset nvidia-current-open-uvm nvidia-current-open-drm"
 fi
 for m in $nv_mods; do
   grep -qE "^[[:space:]]*${m}([[:space:]]|$)" "$mods" 2>/dev/null || echo "$m" >> "$mods"

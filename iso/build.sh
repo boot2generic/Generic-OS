@@ -253,6 +253,46 @@ stage_backports() {                 # $1=BACKPORTS
   return 0
 }
 
+stage_nvidia_repo() {               # $1=variant
+  [[ "$1" == nvidia && "$DEBIAN_SUITE" == trixie ]] || return 0
+  local kr="$INC/etc/apt/keyrings/nvidia-cuda-keyring.asc"
+  local want_fp="02182E60104FCDC26EAE1B8597A5D4CB8793F200"
+  if [[ ! -f "$kr" ]]; then
+    echo "FATAL: $kr missing — cannot stage official NVIDIA Debian 13 repository" >&2
+    exit 1
+  fi
+  local fps nkeys
+  fps="$(gpg --show-keys --with-colons "$kr" 2>/dev/null \
+    | awk -F: '/^pub:/ {p=1; next} /^sub:/ {p=0} /^fpr:/ && p {print $10; p=0}')"
+  nkeys="$(printf '%s\n' "$fps" | grep -c .)"
+  if [[ "$nkeys" -ne 1 || "$fps" != "$want_fp" ]]; then
+    echo "FATAL: $kr GPG fingerprint mismatch (got '${fps:-<empty>}', want '${want_fp}')" >&2
+    exit 1
+  fi
+  mkdir -p "$INC/etc/apt/sources.list.d" "$INC/etc/apt/preferences.d"
+  cat > "$INC/etc/apt/sources.list.d/nvidia-cuda.sources" <<'EOF'
+# Managed by Generic-OS iso/build.sh (stage_nvidia_repo).
+# Official NVIDIA Debian 13 repository (latest Wayland explicit-sync open drivers).
+Types: deb
+URIs: https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/
+Suites: /
+Signed-By: /etc/apt/keyrings/nvidia-cuda-keyring.asc
+EOF
+  cat > "$INC/etc/apt/preferences.d/50-dotfiles-nvidia-cuda" <<'EOF'
+# Managed by Generic-OS iso/build.sh (stage_nvidia_repo).
+Package: dkms dh-dkms dkms-*
+Pin: origin developer.download.nvidia.com
+Pin-Priority: 100
+
+Package: *
+Pin: origin developer.download.nvidia.com
+Pin-Priority: 995
+EOF
+  chmod 0644 "$INC/etc/apt/sources.list.d/nvidia-cuda.sources" \
+             "$INC/etc/apt/preferences.d/50-dotfiles-nvidia-cuda"
+  return 0
+}
+
 stage_env() {                       # $1=edition $2=app-tiers $3=kali-tools $4=backports $5=gaming $6=variant
   printf 'EDITION=%s\nAPPS_TIERS=%s\nKALI_TOOLS=%s\nBACKPORTS=%s\nGAMING=%s\nVARIANT=%s\nSUITE=%s\n' \
     "$1" "${2:-}" "${3:-0}" "${4:-0}" "${5:-0}" "${6:-universal}" "$DEBIAN_SUITE" > "$INC/etc/dotfiles-iso.env"
@@ -273,7 +313,7 @@ build_one() {                       # $1=edition  [$2=variant (default: all)]
       "" "$c_b" "$e" "$v" "$DEBIAN_SUITE" "$STACKS" "$KALI_REPO" "$c_0"
     say "[1/5] cleaning previous build state…";            ./auto/clean || true
     say "[2/5] syncing dotfiles into chroot tree…";        sync_dotfiles "$v"
-    say "[3/5] staging package lists + Kali/backports/extras…"; stage_lists "$STACKS" "$v"; stage_kali "$KALI_REPO" "$KALI_TOOLS"; stage_backports "$BACKPORTS"; stage_env "$e" "$APPS_TIERS" "$KALI_TOOLS" "$BACKPORTS" "$gaming" "$v"
+    say "[3/5] staging package lists + Kali/backports/extras…"; stage_lists "$STACKS" "$v"; stage_kali "$KALI_REPO" "$KALI_TOOLS"; stage_backports "$BACKPORTS"; stage_nvidia_repo "$v"; stage_env "$e" "$APPS_TIERS" "$KALI_TOOLS" "$BACKPORTS" "$gaming" "$v"
     say "[4/5] lb config (resolving live-build tree)…";    EDITION="$e" VARIANT="$v" ./auto/config
     say "[5/5] lb build — the long stage: bootstrap → packages → hooks → squashfs → ISO"
     say "      (progress streams below + heartbeat every 30s; full log: iso/build.log)"

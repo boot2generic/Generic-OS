@@ -1,13 +1,9 @@
-# NVIDIA driver baked into the squashfs (nvidia variant only).
+# NVIDIA variant base prerequisites (nvidia variant only).
 # build.sh copies this into config/package-lists/ when VARIANT=nvidia.
-# DKMS module builds at build time against linux-headers-amd64.
-nvidia-driver
-nvidia-driver-libs
-nvidia-smi
-nvidia-settings
-nvidia-suspend-common
-libnvidia-egl-wayland1
-libnvidia-egl-gbm1
+# The actual latest NVIDIA open driver stack (`nvidia-open`, `nvidia-driver`,
+# `nvidia-kernel-open-dkms`, `libnvidia-egl-wayland1`, `nvidia-vulkan-icd`) is
+# installed from NVIDIA's signed Debian 13 repository in 0050-nvidia-driver.hook.chroot
+# right after includes.chroot stages the keyring + source, avoiding a wasted
+# Debian 550 DKMS build first.
 nvidia-vaapi-driver
-nvidia-persistenced
 firmware-misc-nonfree
