@@ -20,7 +20,7 @@ jobs:
       - name: Install tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates shellcheck python3
+          apt-get install -y --no-install-recommends git ca-certificates shellcheck python3 gpg
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           submodules: true
@@ -33,6 +33,7 @@ jobs:
             iso/build.sh iso/container-build.sh iso/check-packages.sh \
             iso/validate-iso.sh iso/validate-boot.sh iso/make-kali-key.sh \
             iso/extras/apt-cacher.sh iso/auto/config iso/auto/build iso/auto/clean \
+            iso/config/hooks/normal/0050-nvidia-driver.hook.chroot \
             iso/config/hooks/normal/0100-multiarch.hook.chroot \
             iso/config/hooks/normal/0150-build-user.hook.chroot \
             iso/config/hooks/normal/0200-deploy-skel.hook.chroot \

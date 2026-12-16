@@ -6,6 +6,7 @@
 # up matching :i386 NVIDIA libraries (`nvidia-driver-libs:i386`, etc.).
 set -e
 export DEBIAN_FRONTEND=noninteractive
+# shellcheck disable=SC1091
 . /etc/dotfiles-iso.env 2>/dev/null || true
 [ "${VARIANT:-universal}" = nvidia ] || { echo "0050-nvidia: non-nvidia variant; skip"; exit 0; }
 
@@ -20,5 +21,7 @@ else
   echo "0050-nvidia: nvidia-open unavailable — falling back to Debian archive stack: $PKGS"
 fi
 
+# shellcheck disable=SC2086
 apt-get install -y --no-install-recommends $PKGS
+# shellcheck disable=SC2086
 apt-mark manual $PKGS 2>/dev/null || true
