@@ -20,7 +20,9 @@ jobs:
       - name: Install tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates shellcheck python3 gpg
+          apt-get install -y --no-install-recommends \
+            apparmor bats ca-certificates gcc git gpg libc6-dev linux-libc-dev \
+            openssl python3 python3-pytest python3-tomlkit shellcheck
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           submodules: true
@@ -32,6 +34,7 @@ jobs:
           shellcheck -S warning \
             iso/build.sh iso/container-build.sh iso/check-packages.sh \
             iso/validate-iso.sh iso/validate-boot.sh iso/make-kali-key.sh \
+            iso/package-release.sh \
             iso/extras/apt-cacher.sh iso/auto/config iso/auto/build iso/auto/clean \
             iso/config/hooks/normal/0050-nvidia-driver.hook.chroot \
             iso/config/hooks/normal/0100-multiarch.hook.chroot \
@@ -51,6 +54,11 @@ jobs:
             iso/config/hooks/normal/9999-cleanup.hook.chroot
       - name: python syntax
         run: python3 -m py_compile iso/validate-boot.py
+      - name: dotfiles pytest + bats regression suites
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 pytest -v dotfiles/tests/
+          bats dotfiles/tests/dotfiles_cli.bats
+          ./iso/package-release.sh --selftest
       - name: dotfiles security-by-design audit
         run: |
           if [ -x dotfiles/scripts/security-audit.sh ]; then
