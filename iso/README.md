@@ -1,92 +1,80 @@
-# Generic-OS ISO builder
+# Generic-OS ISO Builder
 
-Builds the Generic-OS Debian 13 (trixie) installable ISOs with the dotfiles desktop,
-apps, services, and theming **baked in**. The build host (online) pulls the
-latest software; the resulting ISOs **install with zero internet**.
+This hub documents the Debian 13 (`trixie`) ISO builder under `iso/`, including quick build commands, editions, validation entry points, and directory layout.
 
-- **Base:** Debian 13, Plasma 6 / Wayland. Codename is one knob (`config.env`).
-- **Editions:** `everything`, `security` (Kali repo + curated tools), `gaming` —
-  each defined declaratively in `editions/<name>.env`.
-- **GPU variants:** `universal` (Mesa — AMD/Intel out of box) and `nvidia` (driver baked in).
-- **Installer:** Calamares (clones the live squashfs to disk → offline install).
+Parent: [README.md](../README.md)
 
-## Quick start
-**Containerized (recommended)** — host only needs a container runtime (auto-installs
-`podman` if absent); the live-build toolchain lives in the image:
+## Quick Build
+
+Containerized builds are recommended because the `debian:trixie` live-build toolchain runs isolated inside a `--privileged --rm` container (`container-build.sh` installs `podman` if missing).
+
 ```bash
 cd iso
-sudo ./container-build.sh             # build every edition → out/*.iso
-sudo ./container-build.sh security    # one edition
-sudo ./container-build.sh clean       # remove build artifacts, KEEP cache/ (fast rebuilds)
-sudo ./container-build.sh purge       # also drop the download cache + build image
+sudo ./container-build.sh             # Build all editions -> out/*.iso
+sudo ./container-build.sh security    # Build one edition
+sudo ./container-build.sh clean       # Remove build artifacts, keep cache/
+sudo ./container-build.sh purge       # Remove build artifacts, cache/, and build image
 ```
-**Speed:** the first build is download-bound (~GBs). `clean` keeps the package/bootstrap
-**cache**, so later builds skip the downloads. Squashfs uses **zstd** (`SQUASHFS_LEVEL`
-in config.env) instead of slow xz, and dpkg runs with `force-unsafe-io` during the build —
-together cutting a warm rebuild well under the first run. Build one edition at a time.
-**On-host** (runs live-build directly):
-```bash
-sudo apt install live-build rsync gpg curl    # trixie host
-sudo ./build.sh                # every edition in $EDITIONS → out/*.iso
-sudo ./build.sh security       # one edition
-```
-Default build produces 5 ISOs: `everything`×{universal,nvidia}, `security`×{universal},
-`gaming`×{universal,nvidia}. Output: `out/<suite>-<edition>-<variant>.iso`.
 
-Update the desktop: edit anything under `../config/` or `../config/apps/apps.toml`,
-then re-run the build.
+To build directly on a Debian `trixie` host:
+
+```bash
+sudo apt install live-build rsync gpg curl
+sudo ./build.sh                       # Build all editions in $EDITIONS -> out/*.iso
+sudo ./build.sh security              # Build one edition
+sudo ./build.sh clean                 # Reset the build tree
+```
+
+Default builds produce 5 ISOs named `out/<suite>-<edition>-<variant>.iso`: `everything` (`universal`, `nvidia`), `security` (`universal`), and `gaming` (`universal`, `nvidia`). Warm rebuilds reuse `cache/`, compress squashfs with zstd (`SQUASHFS_LEVEL`), and enable `dpkg` `force-unsafe-io` during chroot installation.
 
 ## Editions
-| Edition | Stacks | Kali repo | Kali tools baked | App tiers | Variants |
-|---------|--------|-----------|------------------|-----------|----------|
-| `everything` | dev + security + gaming | yes (pinned-low) | no | all | universal, nvidia |
-| `security` | dev + security | yes (pinned-low) | curated top set | all | universal |
-| `gaming` | dev + gaming | no | no | tier 1 (core) | universal, nvidia |
 
-Edit an edition, or add a new one, by editing/creating `editions/<name>.env` and
-listing it in `EDITIONS` (config.env). See [`docs/DEVELOPER.md`](docs/DEVELOPER.md).
+Each edition is defined declaratively in `editions/<name>.env` and listed in `EDITIONS` inside `config.env`.
 
-## Validate built ISOs
-**On-disk (fast, no boot)** — structure + squashfs contents:
+| Edition | Stacks | Kali Repository | Kali Tools Embedded | App Tiers | GPU Variants |
+|---|---|---|---|---|---|
+| `everything` | `dev`, `security`, `gaming` | Yes (pinned low) | No | All | `universal`, `nvidia` |
+| `security` | `dev`, `security` | Yes (pinned low) | Curated set | All | `universal` |
+| `gaming` | `dev`, `gaming` | No | No | Tier 1 (core) | `universal`, `nvidia` |
+
+To update desktop configs or applications, edit files under `../dotfiles/config/` or `../dotfiles/config/apps/apps.toml` and rebuild.
+
+## Quick Validation
+
+Run static and runtime validation after building ISOs.
+
 ```bash
-sudo ./validate-iso.sh              # all iso/out/*.iso
+./check-packages.sh                   # Verify every Debian package list entry has an install Candidate
+sudo ./validate-iso.sh                # Check ISO structure (no sudo) + squashfs contents (with sudo)
+./validate-boot.sh                    # Boot each ISO in QEMU/KVM, capture screenshots, run guest checks
 ```
-Structural checks (ISO 9660, bootable, El Torito) need no root; content checks
-mount the squashfs (need `sudo`) and confirm each edition has the right software
-(Plasma, zsh/nvim, Calamares, **grub bootloader**, Kali repo/tools, Steam, NVIDIA
-driver, themed `/etc/skel`) and that build-only cruft was removed.
 
-**Runtime (boots each ISO in QEMU)** — proves the desktop is actually wired up:
-```bash
-./validate-boot.sh                  # boots each ISO, screenshots + in-guest checks
-```
-Needs QEMU + `/dev/kvm` (be in the `kvm` group or use sudo). For every ISO it
-boots the live session, saves a **screenshot** of the running desktop, and via
-the guest agent checks that **dotfiles-security-panel is running**, the
-**cyberpunk theme is applied**, dotfiles landed in the live user's home
-(`~/.zshrc`, `~/.config/kdeglobals`,
-`~/.local/share/plasma/plasmoids/org.dotfiles.securitypanel/metadata.json`),
-and apps launch. Artifacts
-(`<name>.png` + `<name>.report.txt`) land in `out/boot-validate/`. Requires ISOs
-built from current source (they add `qemu-guest-agent` + live autologin).
+`validate-boot.sh` requires `qemu-system-x86_64`, `python3`, `xorriso`, and `/dev/kvm` access (`kvm` group or `sudo`). It saves `<name>.png` and `<name>.report.txt` under `out/boot-validate/`.
 
-## Docs
-- [`docs/USER.md`](docs/USER.md) — install from the ISO and what you get.
-- [`docs/DEVELOPER.md`](docs/DEVELOPER.md) — architecture, how to extend, internals.
+## Directory Layout
 
-## Layout
 | Path | Purpose |
-|------|---------|
-| `config.env` | Build parameters (suite, arch, editions list, Kali key pin). |
-| `editions/*.env` | Declarative edition definitions (stacks, tiers, Kali, variants). |
-| `container-build.sh` | Containerized build (recommended): trixie+live-build image → runs `build.sh` in a `--privileged --rm` container; `clean` removes container/image/artifacts. |
-| `build.sh` | Orchestrator: per edition×variant → sync → stage → `lb config`/`build`. |
-| `auto/` | live-build `lb config/build/clean` steps. |
-| `config/package-lists/*.list.chroot` | Always-on package sets (base, plasma, universal GPU). |
-| `variants/stacks/` | Optional package sets (dev, security, gaming) staged per edition. |
-| `variants/nvidia/` | NVIDIA-variant-only package list. |
-| `extras/kali/` | Kali repo source, low-priority pin, curated tools list. |
-| `make-kali-key.sh` | Downloads + fingerprint-verifies the Kali archive key (build time). |
-| `config/hooks/normal/*.hook.chroot` | Build steps (deploy skel, apps, kali, nvidia, services, cleanup). |
-| `config/includes.chroot/` | Files baked into squashfs (populated by `build.sh`). |
-| `out/` | Built ISOs. |
+|---|---|
+| `config.env` | Global build parameters (`DEBIAN_SUITE`, architecture, `EDITIONS`, `SQUASHFS_LEVEL`, `KALI_KEY_FPR`). |
+| `editions/*.env` | Declarative edition definitions (stacks, app tiers, Kali flags, backports, GPU variants). |
+| `container-build.sh` | Containerized builder (`podman`/`docker`); runs `build.sh` inside a `debian:trixie` image. |
+| `build.sh` | Main orchestrator: syncs dotfiles, stages package lists and repos, runs `lb config` and `lb build`. |
+| `auto/` | `live-build` `config`, `build`, and `clean` scripts. |
+| `config/package-lists/*.list.chroot` | Always-on package lists (base, Plasma 6, universal GPU). |
+| `config/hooks/normal/*.hook.chroot` | Chroot provisioning hooks (skel deploy, apps, Kali, gaming, NVIDIA, branding, cleanup). |
+| `config/includes.chroot/` | Files copied directly into the live squashfs (populated during `build.sh`). |
+| `variants/stacks/` | Optional package lists (`30-dev`, `40-security`, `50-gaming`) staged per edition. |
+| `variants/nvidia/` | NVIDIA-only package list. |
+| `extras/kali/` | Kali deb822 source file, low-priority pin (`-1` / `50`), and curated tool list. |
+| `make-kali-key.sh` | Downloads and fingerprint-verifies the Kali archive signing key at build time. |
+| `package-release.sh` | Audits ISO 9660 volume headers for zero PII, writes checksums/manifests, and splits `>1900 MiB` ISOs. |
+| `out/` | Built ISO images and `boot-validate/` outputs. |
+
+## Documentation Index
+
+| Document | Scope |
+|---|---|
+| [docs/USER.md](docs/USER.md) | Selecting an ISO, creating USB media, offline installation, software catalog, and hardening |
+| [docs/DEVELOPER.md](docs/DEVELOPER.md) | Live-squashfs architecture, edition keys, chroot hooks, and extending Generic-OS |
+| [docs/BUILD-AND-RELEASE.md](docs/BUILD-AND-RELEASE.md) | Container/host build details, speed tuning, suite upgrades, and GitHub release packaging |
+| [docs/VALIDATION-AND-TROUBLESHOOTING.md](docs/VALIDATION-AND-TROUBLESHOOTING.md) | Package checks, static and QEMU boot validation, Kali pins, MOK notes, and troubleshooting |

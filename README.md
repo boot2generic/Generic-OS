@@ -1,100 +1,69 @@
 # Generic-OS
 
-Build custom **Debian 13 (trixie)** installable ISOs with a themed KDE **Plasma 6 /
-Wayland** desktop, applications, services, and dotfiles **baked in** — so a fresh
-install boots into a fully configured machine and **installs with zero internet**.
+Generic-OS builds custom Debian 13 (`trixie`) installable ISOs with a themed KDE Plasma 6 Wayland desktop, applications, services, and dotfiles preinstalled. Fresh installations boot into a configured system and install with zero internet access.
 
-The build host (online) pulls the latest software and bakes it into the image;
-the resulting ISOs need no network during installation. Targeted at **security
-research, development, and gaming**, shipped as selectable editions — with the
-37-check `org.dotfiles.securitypanel` desktop HUD, `sectop` terminal console,
-and Bubblewrap `sbx` sandbox baked in. Live-USB boots deliberately keep
-`usbguard.service` disabled (and strip build-host policy/MOK private keys) so
-unknown hardware never locks out keyboards; run `./local_setup.sh harden` after
-installing to arm the full defense-in-depth stack on your hardware.
+The online build host downloads current packages and embeds them into a Debian `live-build` squashfs image. Calamares installs the operating system by cloning that live filesystem to disk. User dotfiles live in the `dotfiles/` Git submodule (`boot2generic/dotfiles`, branch `main`) and are staged into `/etc/skel`.
 
-## How it works
-The builder uses Debian `live-build` to fully provision a live system, then ships
-**Calamares**, which installs by cloning that live filesystem to disk. Anything
-present at build time is on the installed system offline — the image *is* the
-payload. User dotfiles are baked into `/etc/skel` (copied into each new user's
-home at install), and hardware-specific bits (NVIDIA, grub/initramfs) are handled
-per-variant. The whole desktop comes from the **`dotfiles/` git submodule**, so
-updating dotfiles upstream flows into the ISOs with no manual copying.
+## Included Security Architecture
 
-## Editions
-Each build produces selectable editions (declarative — one file per edition in
-`iso/editions/`), across GPU variants `universal` (Mesa; AMD/Intel out of box) and
-`nvidia` (driver baked in):
+Every edition includes the 37-check `org.dotfiles.securitypanel` desktop HUD, the `sectop` terminal console, and the Bubblewrap `sbx` sandbox. Live-USB sessions keep `usbguard.service` disabled and omit build-host MOK and policy private keys so unknown hardware does not lock out input devices. After installation, run `./local_setup.sh harden` from `/opt/dotfiles` to activate full hardware-bound hardening.
 
-| Edition | Stacks | Kali repo | Kali tools | App tiers | Variants |
-|---------|--------|-----------|------------|-----------|----------|
-| `everything` | dev + security + gaming | yes (pinned-low) | no | all | universal, nvidia |
-| `security` | dev + security | yes (pinned-low) | curated set baked | all | universal |
-| `gaming` | dev + gaming | no | no | tier 1 (core) | universal, nvidia |
+## Edition Matrix
 
-The Kali repo is pinned to low priority — Debian always wins, and `apt install <tool>`
-pulls Kali-only tools on demand without destabilizing the base system.
+Each edition is defined declaratively in `iso/editions/<name>.env` across GPU variants `universal` (Mesa for AMD and Intel) and `nvidia` (preinstalled NVIDIA driver).
 
-## Structure
-```
-Generic-OS/                 ← this project repo
-├── iso/                    ← the ISO builder (see iso/README.md)
-│   ├── build.sh            ← orchestrator (edition × variant matrix)
-│   ├── config.env          ← suite, arch, editions, Kali key pin
-│   ├── editions/*.env      ← declarative edition definitions
-│   ├── config/             ← live-build package-lists + chroot hooks
-│   ├── variants/, extras/  ← stack lists, NVIDIA list, Kali repo files
-│   └── out/                ← built ISOs
-└── dotfiles/               ← git submodule → boot2generic/dotfiles (branch main)
-```
+| Edition | Stacks | Kali Repository | Kali Tools Embedded | App Tiers | GPU Variants |
+|---|---|---|---|---|---|
+| `everything` | `dev`, `security`, `gaming` | Yes (pinned low) | No | All | `universal`, `nvidia` |
+| `security` | `dev`, `security` | Yes (pinned low) | Curated set | All | `universal` |
+| `gaming` | `dev`, `gaming` | No | No | Tier 1 (core) | `universal`, `nvidia` |
 
-## Prerequisites
-A Debian **trixie** host (matches the target suite) with:
+The Kali repository uses low APT pin priorities (`-1` and `50`) so Debian packages keep precedence while Kali-only tools install on demand.
+
+## Clone and Quick Container Build
+
+Containerized builds keep the host clean and require only a container runtime (`container-build.sh` installs `podman` if missing).
+
+1. Clone this repository with its `dotfiles/` submodule:
+   ```bash
+   git clone --recurse-submodules <this-repo-url> Generic-OS
+   # Or initialize the submodule after cloning:
+   git submodule update --init --remote dotfiles
+   ```
+2. Build all editions or a single edition in a `debian:trixie` container:
+   ```bash
+   cd iso
+   sudo ./container-build.sh             # Build all editions -> iso/out/*.iso
+   sudo ./container-build.sh security    # Build one edition
+   sudo ./container-build.sh clean       # Remove build artifacts (keep cache/)
+   ```
+3. To build directly on a Debian `trixie` host instead:
+   ```bash
+   sudo apt install live-build rsync gpg curl
+   cd iso
+   sudo ./build.sh                       # Or: sudo ./build.sh security
+   ```
+
+> **Note:** Each build pulls the latest `dotfiles/` submodule by default. To build from the pinned commit, pass `NO_UPDATE_DOTFILES=1` after `sudo` (for example, `sudo NO_UPDATE_DOTFILES=1 ./container-build.sh`).
+
+## Release ISO Verification and Multi-Part Reassembly
+
+Tagging `v*` triggers `.github/workflows/release-iso.yml` on ephemeral GitHub-hosted runners inside a clean `debian:trixie` container (`--hostname genericos`, `TZ=UTC`, `KBUILD_BUILD_HOST=genericos`). Before upload, `iso/package-release.sh` audits ISO 9660 volume headers for zero workstation identity, generates `.iso.sha256` and `.iso.manifest.txt`, and splits ISOs larger than 1900 MiB into `.iso.partNN` files.
+
+Verify and reassemble multi-part release ISOs before writing USB media:
+
 ```bash
-sudo apt install live-build rsync gpg curl
+sha256sum -c <name>.iso.parts.sha256
+cat <name>.iso.part[0-9][0-9] > <name>.iso
+sha256sum -c <name>.iso.sha256
 ```
 
-## Clone (get the dotfiles submodule too)
-```bash
-git clone --recurse-submodules <this-repo-url> Generic-OS
-# already cloned without submodules?
-git submodule update --init --remote dotfiles
-```
+## Documentation Index
 
-## Build
-**Containerized (recommended)** — keeps the host clean; only a container runtime is
-needed (the script installs `podman` if missing). Builds a Debian-trixie image with
-the full live-build toolchain, runs the build in a `--privileged --rm` container, and
-drops ISOs in `iso/out/`:
-```bash
-cd iso
-sudo ./container-build.sh                 # all editions → iso/out/*.iso
-sudo ./container-build.sh security        # one edition
-sudo ./container-build.sh clean           # remove container(s), image, build artifacts
-```
-
-**On-host** — runs live-build directly (host needs `live-build rsync gpg curl`):
-```bash
-cd iso
-sudo ./build.sh                 # all editions in $EDITIONS → iso/out/*.iso
-sudo ./build.sh security        # just one edition (all its variants)
-sudo ./build.sh clean           # reset the build tree
-```
-Output: `iso/out/<suite>-<edition>-<variant>.iso`. Each build **auto-pulls the
-latest dotfiles** first (submodule tracks `main`); build from the pinned checkout
-with `sudo NO_UPDATE_DOTFILES=1 ./…` (variable *after* `sudo` — its default
-`env_reset` strips variables set before it).
-
-## Update the dotfiles
-Edit + push in the `dotfiles/` submodule (it's the real `boot2generic/dotfiles`
-checkout), then rebuild — the next build pulls your changes. To record the new
-dotfiles commit in this project: `git add dotfiles && git commit -m "bump dotfiles"`.
-
-## To Debian 14 later
-Change `DEBIAN_SUITE` in `iso/config.env`, then `sudo ./iso/build.sh clean` and rebuild.
-
-## Docs
-- [`iso/README.md`](iso/README.md) — builder layout, editions, quick reference.
-- [`iso/docs/USER.md`](iso/docs/USER.md) — install from an ISO; what each edition includes.
-- [`iso/docs/DEVELOPER.md`](iso/docs/DEVELOPER.md) — architecture, extending, internals, gotchas.
+| Document | Scope |
+|---|---|
+| [iso/README.md](iso/README.md) | ISO builder quick start, edition overview, validation commands, and layout |
+| [iso/docs/USER.md](iso/docs/USER.md) | Selecting an ISO, USB creation, offline Calamares install, software list, and post-install hardening |
+| [iso/docs/DEVELOPER.md](iso/docs/DEVELOPER.md) | Live-squashfs clone model, edition keys, chroot hook pipeline, and extending Generic-OS |
+| [iso/docs/BUILD-AND-RELEASE.md](iso/docs/BUILD-AND-RELEASE.md) | Container and host builds, speed tuning, suite upgrades, and zero-PII GitHub releases |
+| [iso/docs/VALIDATION-AND-TROUBLESHOOTING.md](iso/docs/VALIDATION-AND-TROUBLESHOOTING.md) | Package checks, static and QEMU validation, Kali pinning, Secure Boot MOK, and troubleshooting |

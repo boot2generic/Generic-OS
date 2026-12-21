@@ -1,77 +1,81 @@
-# User guide
+# User Guide
 
-A ready-to-use Debian 13 KDE Plasma desktop, themed and fully configured. No
-internet needed during installation.
+This guide explains how to select a Generic-OS ISO, create bootable USB media, install offline with Calamares, and arm post-install security hardening.
 
-## Pick your ISO (`out/`)
-ISOs are named `trixie-<edition>-<gpu>.iso`.
+Parent: [iso/README.md](../README.md)
 
-**Edition** (what's installed):
-- **`everything`** — dev + security + gaming + all apps. The Kali repo is present
-  (for `apt install <tool>`) but only a light set of security tools is preinstalled.
-- **`security`** — security research: developer tooling + security tools + the Kali
-  repo with a curated set of common Kali tools (metasploit, burpsuite, ffuf, …) baked in.
-- **`gaming`** — gaming + developer tooling + core apps. No security tooling.
+## Select an ISO
 
-**GPU** (`<gpu>`):
-- **`universal`** — AMD or Intel graphics. Works out of the box.
-- **`nvidia`** — NVIDIA graphics. Driver is preinstalled. (Not built for `security`.)
+Built images live in `iso/out/` and use the naming pattern `trixie-<edition>-<gpu>.iso`.
 
-> NVIDIA + Secure Boot: if the desktop boots to a black screen, disable Secure
-> Boot in your firmware during initial installation. (The ISO strips the
-> build-time DKMS signing private key before shipping; to keep Secure Boot
-> enabled after installing, run `cd /opt/dotfiles && ./local_setup.sh enroll-mok`
-> to generate a fresh per-machine kernel-module-only MOK, re-sign NVIDIA DKMS
-> modules, reboot, and complete the blue MokManager prompt.) Or use the
-> universal ISO on the integrated GPU first.
+| Component | Option | Description |
+|---|---|---|
+| `<edition>` | `everything` | Developer, security, and gaming stacks plus all apps; includes pinned Kali repo without bulk Kali tools. |
+| `<edition>` | `security` | Developer and security stacks, all apps, and pinned Kali repo with curated tools preinstalled (`metasploit`, `burpsuite`, `ffuf`, `seclists`). |
+| `<edition>` | `gaming` | Developer and gaming stacks plus Tier 1 core apps; omits security tooling. |
+| `<gpu>` | `universal` | Mesa open-source graphics for AMD and Intel GPUs; works out of the box. |
+| `<gpu>` | `nvidia` | Preinstalled NVIDIA proprietary driver (built for `everything` and `gaming`, not `security`). |
 
-## Install
-1. Write the ISO to a USB stick:
-   - Linux: `sudo dd if=out/trixie-everything-nvidia.iso of=/dev/sdX bs=4M status=progress conv=fsync`
-   - Or use Etcher / Ventoy / Rufus.
-2. Boot from the USB (you may need to disable Secure Boot — see above).
-3. The live desktop loads. Launch **Install** (Calamares) from the desktop.
-4. Follow the prompts: language → disk (**enable "Encrypt system" (LUKS2) for full-disk encryption**; initramfs is automatically locked to `0600` with `UMASK=0077`) → **create your user** → install. No network required.
-5. Reboot, remove the USB. Log in — your desktop is fully themed and ready, with live autologin removed, `os-prober` kept disabled, and `qemu-guest-agent` host-exec RPCs locked down.
+> **Warning:** On systems with NVIDIA GPUs and Secure Boot enabled, the live desktop may boot to a black screen because the ISO removes the build-time DKMS signing private key before shipping. Disable Secure Boot in firmware during initial installation, or boot the `universal` ISO on integrated graphics first. After installation, run `./local_setup.sh enroll-mok` to generate a per-machine MOK and re-enable Secure Boot.
 
-## What's included (all editions)
-- **Desktop:** KDE Plasma 6 (Wayland), cyberpunk theme, `org.dotfiles.securitypanel`
-  37-check live security HUD + `sectop` terminal console, i3-style shortcuts
-  (Meta+Return terminal, Meta+1–4 desktops, Meta+/ cheatsheet).
-- **Terminal & Sandboxing:** zsh (default shell, per-pane isolated history) +
-  oh-my-zsh, tmux, neovim, starship, alacritty, and `sbx` / `sbx-offline`
-  Bubblewrap credential/persistence sandboxing.
-- **Development:** Node, Python, clang/gdb, build tools, direnv.
+## Create Bootable USB Media
 
-By edition, additionally:
-- **security / everything:** nmap, wireshark, tcpdump, radare2, binwalk, john, hashcat,
-  sqlmap, aircrack-ng, hydra, gobuster — plus the **Kali repo** (security bakes in
-  metasploit, burpsuite, ffuf, seclists, and more).
-- **gaming / everything:** Steam, Lutris, Wine, GameMode, MangoHud, gamescope (from
-  official Debian backports), and protontricks (SHA-256 hash-pinned wheels in `/opt/pipx/venvs/protontricks`). The official
-  **backports** repo is preconfigured (pinned low) for newer packages on demand.
-- **Apps:** KeePassXC, browsers, and (everything/security) Signal, Obsidian, Thunderbird,
-  Syncthing, etc. — see `config/apps/apps.toml`.
+Write the verified ISO image to a USB drive using `dd` or a flashing tool such as Etcher, Ventoy, or Rufus.
 
-## First steps after install
-- **Connect to network** (NetworkManager tray applet) — needed only now, for updates.
-- **Updates:** `sudo apt update && sudo apt full-upgrade`.
-- **Arm defense-in-depth hardening on your installed hardware:**
-  ```bash
-  cd /opt/dotfiles
-  ./local_setup.sh harden          # narrow sudo, UFW, RFC1918 egress guard, AppArmor, USBGuard, auditd, DoT
-  ./local_setup.sh enroll-mok      # optional: enroll DKMS MOK for Secure Boot + NVIDIA lockdown=integrity
-  ./local_setup.sh yubikey-enroll  # optional: enroll hardware FIDO2/YubiKey for sudo touch
-  ./local_setup.sh policy-key      # optional: enroll offline-passphrase Ed25519 Policy Seal
-  ```
-  *(Live-USB sessions intentionally keep `usbguard.service` disabled so unknown
-  hardware never locks out keyboards; `harden` arms USBGuard against your
-  installed machine's attached peripherals with a zero-lockout HID guard.)*
-- **More Kali tools** (security/everything): the Kali repo is preconfigured and pinned so
-  Debian stays primary — install any tool on demand with `sudo apt install <tool>`
-  (e.g. `sudo apt install ghidra wpscan`).
-- **Per-machine tweaks:** drop overrides in `~/.config/dotfiles-local/` (see main README).
+1. Identify your USB block device (for example `/dev/sdX`) and ensure it is unmounted.
+2. Write the ISO directly to the USB device:
+   ```bash
+   sudo dd if=out/trixie-everything-nvidia.iso of=/dev/sdX bs=4M status=progress conv=fsync
+   ```
 
-## Help
-- Hotkey cheatsheet: press **Meta + /**.
-- Health check: `~/path/to/dotfiles/local_setup.sh validate` or `scripts/dotfiles-doctor.sh`.
+## Install Offline with Calamares
+
+No network connection is required during installation.
+
+1. Boot the target machine from the USB drive.
+2. Wait for the live KDE Plasma desktop to load, then open **Install** (Calamares) from the desktop.
+3. Select language, timezone, and keyboard layout.
+4. On the disk step, enable **Encrypt system** (LUKS2) for full-disk encryption. Initramfs permissions are locked to `0600` (`UMASK=0077`) automatically.
+5. Create your user account and start the installation.
+6. Reboot and remove the USB drive when finished.
+
+On first boot, live autologin is removed, `os-prober` remains disabled, and `qemu-guest-agent` host-exec RPCs are locked down.
+
+## Included Software by Edition
+
+| Scope | Included Software |
+|---|---|
+| All editions | KDE Plasma 6 (Wayland), cyberpunk theme, `org.dotfiles.securitypanel` (37-check HUD), `sectop` console, i3-style keybindings (`Meta+Return` terminal, `Meta+1`–`4` desktops, `Meta+/` cheatsheet). |
+| Terminal & Sandboxing | `zsh` (default shell with per-pane isolated history), Oh My Zsh, `tmux`, `neovim`, `starship`, `alacritty`, and `sbx` / `sbx-offline` Bubblewrap sandboxes. |
+| Development | Node.js, Python, `clang`, `gdb`, build tools, and `direnv`. |
+| `security` & `everything` | `nmap`, `wireshark`, `tcpdump`, `radare2`, `binwalk`, `john`, `hashcat`, `sqlmap`, `aircrack-ng`, `hydra`, `gobuster`, and pinned Kali repo (`security` also embeds `metasploit`, `burpsuite`, `ffuf`, `seclists`). |
+| `gaming` & `everything` | Steam, Lutris, Wine, GameMode, MangoHud, `gamescope` (from Debian backports), SHA-256 pinned `protontricks` in `/opt/pipx/venvs/protontricks`, and low-priority Debian backports repo. |
+| Desktop Apps | KeePassXC and browsers on all editions; Signal, Obsidian, Thunderbird, and Syncthing on `everything` and `security` (see `config/apps/apps.toml`). |
+
+## Post-Install Hardening and First Steps
+
+> **Note:** Live-USB sessions keep `usbguard.service` disabled so unknown USB hardware does not lock out keyboards. Running `harden` arms USBGuard against the peripherals currently attached to your installed machine with a zero-lockout HID rule.
+
+1. Connect to your network through the NetworkManager tray applet.
+2. Update system packages:
+   ```bash
+   sudo apt update && sudo apt full-upgrade
+   ```
+3. Run the post-install hardening commands from `/opt/dotfiles`:
+   ```bash
+   cd /opt/dotfiles
+   ./local_setup.sh harden          # Enable narrow sudo, UFW, RFC1918 egress guard, AppArmor, USBGuard, auditd, and DoT
+   ./local_setup.sh enroll-mok      # Optional: generate and enroll a per-machine DKMS MOK for Secure Boot + NVIDIA
+   ./local_setup.sh yubikey-enroll  # Optional: enroll a FIDO2/YubiKey token for sudo touch
+   ./local_setup.sh policy-key      # Optional: enroll an offline-passphrase Ed25519 Policy Seal
+   ```
+4. Install additional Kali tools on demand on `security` or `everything` editions:
+   ```bash
+   sudo apt install ghidra wpscan
+   ```
+5. Place per-machine configuration overrides in `~/.config/dotfiles-local/`.
+
+## Help and Diagnostics
+
+- Press **Meta + /** to open the desktop hotkey cheatsheet.
+- Run `/opt/dotfiles/local_setup.sh validate` or `/opt/dotfiles/scripts/dotfiles-doctor.sh` to verify desktop health.
