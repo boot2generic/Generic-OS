@@ -21,6 +21,7 @@ rm -f /etc/skel/.config/conky/baseline-*.txt \
 # The baked snapshot was handed to lbbuild for the build (0150); restore root
 # ownership so the installed /opt/dotfiles isn't owned by a now-deleted uid.
 [ -d /opt/dotfiles ] && chown -R root:root /opt/dotfiles
+chmod -R go-w /etc/skel /opt/dotfiles 2>/dev/null || true
 # Drop generated files the build wrote into the snapshot (kept out of the image
 # so it matches a clean checkout: policy artifacts are deployed to /etc, not here).
 rm -rf /opt/dotfiles/config/apps/.locks /var/lib/dotfiles/locks /etc/skel/.local/state/dotfiles/locks 2>/dev/null || true
@@ -55,6 +56,22 @@ rm -f /var/lib/dkms/mok.key /etc/usbguard/rules.conf /etc/dotfiles/u2f_keys \
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 rm -rf /tmp/dotfiles-setup.* 2>/dev/null || true
+
+# Scrub build-host logs, DKMS build logs, histories, and hostname/hosts so zero
+# personal/build-machine identity ever leaks into release ISOs.
+printf 'genericos\n' > /etc/hostname
+cat > /etc/hosts <<'EOF'
+127.0.0.1	localhost
+127.0.1.1	genericos
+
+::1     localhost ip6-localhost ip6-loopback
+ff02::1 ip6-allnodes
+ff02::2 ip6-allrouters
+EOF
+rm -f /var/lib/dkms/*/*/build/make.log /var/lib/dkms/*/*/*/log/make.log \
+      /var/log/*.log /var/log/dpkg.log* /var/log/alternatives.log* \
+      /var/log/apt/* /var/cache/ldconfig/aux-cache \
+      /root/.bash_history /root/.zsh_history /root/.wget-hsts 2>/dev/null || true
 
 # Fresh identity per install.
 : > /etc/machine-id
