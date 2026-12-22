@@ -67,3 +67,9 @@ sha256sum -c <name>.iso.sha256
 | [iso/docs/DEVELOPER.md](iso/docs/DEVELOPER.md) | Live-squashfs clone model, edition keys, chroot hook pipeline, and extending Generic-OS |
 | [iso/docs/BUILD-AND-RELEASE.md](iso/docs/BUILD-AND-RELEASE.md) | Container and host builds, speed tuning, suite upgrades, and zero-PII GitHub releases |
 | [iso/docs/VALIDATION-AND-TROUBLESHOOTING.md](iso/docs/VALIDATION-AND-TROUBLESHOOTING.md) | Package checks, static and QEMU validation, Kali pinning, Secure Boot MOK, and troubleshooting |
+
+## License
+
+This repository is licensed under **AGPL-3.0-or-later** (see [LICENSE](LICENSE)) with mandatory attribution, trademark reservation, and an aggregate ISO package notice in [NOTICE](NOTICE).
+
+For closed-source, proprietary, OEM, or commercial licensing without AGPL-3.0 obligations, contact `boot2generic` at [https://github.com/boot2generic](https://github.com/boot2generic).
