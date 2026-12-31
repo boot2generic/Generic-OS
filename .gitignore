@@ -1,13 +1,29 @@
 # OS / editor cruft
 .DS_Store
 *.swp
+qt_*
 
-# Claude / Claude Code artifacts — never commit
+# Release packaging staging output
+/release-assets/
+
+# AI assistant tooling & local secrets — never commit
+.standards/
 .claude/
 .claude.json
 .claude.local.md
 CLAUDE.md
 CLAUDE.local.md
+.agent/
+.agents/
+AGENTS.md
+AGENTS.local.md
+GEMINI.md
+.herdr/
+.cursor/
+.aider*
 .mcp.json
+.env
+.env.*
+!.env.example
 
 # ISO build artifacts are ignored by iso/.gitignore; nothing extra needed here.

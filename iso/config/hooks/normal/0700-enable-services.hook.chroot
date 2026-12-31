@@ -49,10 +49,12 @@ if [ -f /etc/default/ufw ]; then
 fi
 en auditd
 en apparmor
-# IMPORTANT: Keep usbguard DISABLED on the live ISO so live-USB boots on
-# arbitrary hardware never block the user's keyboard or the live USB stick;
-# post-install `./local_setup.sh harden` generates rules from real hardware.
+# IMPORTANT: Keep usbguard, eBPF guard, and threat-intel timer DISABLED on the
+# live ISO so live-USB boots on arbitrary hardware stay unhardened until
+# post-install `./local_setup.sh harden` or `./local_setup.sh baseline`.
 systemctl disable usbguard.service 2>/dev/null || true
+systemctl disable dotfiles-ebpf-guard.service 2>/dev/null || true
+systemctl disable dotfiles-threat-intel.timer 2>/dev/null || true
 if [ -f /opt/dotfiles/config/system/etc/apparmor.d/dotfiles-sandboxed-viewers ]; then
   install -D -m 0644 /opt/dotfiles/config/system/etc/apparmor.d/dotfiles-sandboxed-viewers \
     /etc/apparmor.d/dotfiles-sandboxed-viewers

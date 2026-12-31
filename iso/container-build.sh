@@ -100,17 +100,26 @@ echo "[container] running build (container is auto-removed on exit)…"
 # to make localhost:3142 inside the container hit the host's apt-cacher-ng.
 NET_ARGS=()
 [[ "${APT_PROXY:-}" == *localhost* || "${APT_PROXY:-}" == *127.0.0.1* ]] && NET_ARGS=(--network host)
-"$RT" run --rm --privileged "${NET_ARGS[@]}" \
+"$RT" run --rm --privileged --hostname genericos "${NET_ARGS[@]}" \
   -e "NO_UPDATE_DOTFILES=${NO_UPDATE_DOTFILES:-0}" \
   -e "FAST=${FAST:-0}" \
   -e "SQUASHFS_LEVEL=${SQUASHFS_LEVEL:-}" \
   -e "SQUASHFS_COMP=${SQUASHFS_COMP:-}" \
   -e "APT_PROXY=${APT_PROXY:-}" \
+  -e "TZ=UTC" \
+  -e "KBUILD_BUILD_USER=builder" \
+  -e "KBUILD_BUILD_HOST=genericos" \
   -v "$PROJECT_DIR":/project \
   -w /project/iso \
   "$IMAGE" ./build.sh "$@"
 
-# ISOs were written to the bind-mounted out/ as container-root → hand back.
-[[ -n "${SUDO_USER:-}" ]] && chown -R "$SUDO_USER":"$(id -gn "$SUDO_USER")" out 2>/dev/null || true
+# ISOs (and any updated dotfiles submodule objects) were written as container-root → hand back.
+if [[ -n "${SUDO_USER:-}" ]]; then
+  _su_grp="$(id -gn "$SUDO_USER" 2>/dev/null || echo "$SUDO_USER")"
+  chown -R "${SUDO_USER}:${_su_grp}" out 2>/dev/null || true
+  if [[ "${NO_UPDATE_DOTFILES:-0}" != "1" ]]; then
+    chown -R "${SUDO_USER}:${_su_grp}" "$PROJECT_DIR/dotfiles" "$PROJECT_DIR/.git/modules/dotfiles" 2>/dev/null || true
+  fi
+fi
 echo "[container] done. ISOs in iso/out/."
 echo "[container] image '$IMAGE' kept for fast rebuilds; 'sudo ./container-build.sh purge' removes it (clean keeps it)."

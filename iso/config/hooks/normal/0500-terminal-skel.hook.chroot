@@ -8,6 +8,8 @@ set -e
 # already installed starship, so terminal_phase --no-nix needs zero root).
 rm -f /etc/sudoers.d/lbbuild
 runuser -u lbbuild -- env HOME=/etc/skel DOTFILES_NO_LOCAL=1 \
+  GIT_AUTHOR_NAME=builder GIT_AUTHOR_EMAIL=builder@genericos.local \
+  GIT_COMMITTER_NAME=builder GIT_COMMITTER_EMAIL=builder@genericos.local \
   /opt/dotfiles/local_setup.sh terminal --plasma --no-nix --no-gpu --no-sudo || true
 
 # The whole stage is best-effort (|| true) so a plugin pre-warm failure can't

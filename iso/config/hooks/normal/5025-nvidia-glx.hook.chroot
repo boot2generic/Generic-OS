@@ -17,21 +17,21 @@
 set -e
 dpkg -s nvidia-driver >/dev/null 2>&1 || { echo "no nvidia-driver; skip"; exit 0; }
 
-if [ -e /etc/alternatives/glx ]; then
+if dpkg -s nvidia-kernel-open-dkms >/dev/null 2>&1 && [ ! -d /usr/lib/nvidia ]; then
+  # Official NVIDIA 620+ GLVND layout (no glx-alternative diversion; nouveau
+  # blacklist lives directly in /etc/modprobe.d/nvidia.conf).
+  ldconfig
+  [ -f /etc/modprobe.d/nvidia.conf ] && grep -q 'blacklist nouveau' /etc/modprobe.d/nvidia.conf \
+    || { echo "FATAL: /etc/modprobe.d/nvidia.conf missing or does not blacklist nouveau"; exit 1; }
+elif [ -e /etc/alternatives/glx ] && [ -d /usr/lib/nvidia ]; then
   # Debian 550 glx-alternative-nvidia layout
   update-alternatives --quiet --set glx /usr/lib/nvidia
   ldconfig
   for f in /etc/modprobe.d/nvidia-blacklists-nouveau.conf /etc/modprobe.d/nvidia.conf; do
     [ -e "$f" ] || { echo "FATAL: $f missing after glx switch"; exit 1; }
   done
-elif dpkg -s nvidia-kernel-open-dkms >/dev/null 2>&1; then
-  # Official NVIDIA 620+ GLVND layout (no glx-alternative diversion; nouveau
-  # blacklist lives directly in /etc/modprobe.d/nvidia.conf).
-  ldconfig
-  [ -f /etc/modprobe.d/nvidia.conf ] && grep -q 'blacklist nouveau' /etc/modprobe.d/nvidia.conf \
-    || { echo "FATAL: /etc/modprobe.d/nvidia.conf missing or does not blacklist nouveau"; exit 1; }
 else
-  echo "FATAL: nvidia-driver present but neither /etc/alternatives/glx nor nvidia-kernel-open-dkms found"
+  echo "FATAL: nvidia-driver present but neither nvidia-kernel-open-dkms nor /usr/lib/nvidia glx alternative found"
   exit 1
 fi
 

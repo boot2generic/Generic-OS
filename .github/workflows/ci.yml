@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           submodules: true
+          persist-credentials: false
       - name: Normalize checkout permissions
         run: chmod -R go-w .
       - name: shellcheck (severity warning+; SC2015-style notes stay advisory)
@@ -80,5 +81,7 @@ jobs:
             /etc/apt/sources.list.d/debian.sources
           apt-get update
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - name: check-packages
         run: ./iso/check-packages.sh

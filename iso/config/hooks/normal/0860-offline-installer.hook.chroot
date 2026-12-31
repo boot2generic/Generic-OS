@@ -13,7 +13,7 @@
 set -e
 
 HELPER=/usr/share/calamares/helpers/calamares-bootloader-config
-[ -f "$HELPER" ] || { echo "0860: $HELPER not found (calamares-settings-debian changed?) — skipping"; exit 0; }
+[ -f "$HELPER" ] || { echo "FATAL 0860: $HELPER not found (calamares-settings-debian changed?)" >&2; exit 1; }
 
 cat > "$HELPER" <<'EOF'
 #!/bin/bash
@@ -203,21 +203,28 @@ find /etc/calamares /usr/share/calamares -name bootloader.conf 2>/dev/null \
     echo "0860: installEFIFallback: false set in $bf"
   done
 
-# Ensure calamares itself is removed from the installed system.
+# Ensure calamares itself is removed from the installed system (handles both
+# `try_remove:` and Debian trixie's `- remove:` list format).
 find /etc/calamares /usr/share/calamares -name packages.conf 2>/dev/null \
 | while read -r pf; do
-    if grep -q 'try_remove:' "$pf" && ! grep -Eq '^[[:space:]]*-[[:space:]]*calamares([[:space:]]|$)' "$pf"; then
-      awk '
-        /^[[:space:]]*try_remove:/ && !added {
-          print
-          match($0, /^[[:space:]]*/)
-          indent = substr($0, RSTART, RLENGTH)
-          print indent "  - calamares"
-          added = 1
-          next
-        }
-        { print }
-      ' "$pf" > "$pf.tmp" && mv "$pf.tmp" "$pf"
-      echo "0860: added calamares to try_remove in $pf"
+    if ! grep -Eq '^[[:space:]]*-[[:space:]]*calamares([[:space:]]|$)' "$pf"; then
+      if grep -Eq '^[[:space:]]*(try_remove|-[[:space:]]*remove):' "$pf"; then
+        awk '
+          /^[[:space:]]*(try_remove|-[[:space:]]*remove):/ && !added {
+            print
+            match($0, /^[[:space:]]*/)
+            indent = substr($0, RSTART, RLENGTH)
+            if ($0 ~ /^[[:space:]]*-[[:space:]]*remove:/) {
+              print indent "    - calamares"
+            } else {
+              print indent "  - calamares"
+            }
+            added = 1
+            next
+          }
+          { print }
+        ' "$pf" > "$pf.tmp" && mv "$pf.tmp" "$pf"
+        echo "0860: added calamares to package removal list in $pf"
+      fi
     fi
   done

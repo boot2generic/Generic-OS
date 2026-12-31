@@ -33,6 +33,18 @@ command -v lb >/dev/null || { echo "install live-build: apt install live-build";
 # Only http_proxy: apt-cacher-ng is an apt cache, not a general HTTPS forward
 # proxy, so exporting https_proxy would break the HTTPS git pull below and any
 # TLS third-party repo. The dotfiles pull is shielded from it explicitly.
+# Deterministic, zero-PII build environment so no host hostname, timezone,
+# or build-user identity leaks into ISO headers, kernel/DKMS logs, or timestamps.
+export TZ="UTC"
+export LC_ALL="C.UTF-8"
+export HOSTNAME="genericos"
+export KBUILD_BUILD_USER="builder"
+export KBUILD_BUILD_HOST="genericos"
+if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
+  SOURCE_DATE_EPOCH="$(git -C "$PROJECT_DIR" log -1 --format=%ct 2>/dev/null || echo 1735689600)"
+  export SOURCE_DATE_EPOCH
+fi
+
 if [[ -n "${APT_PROXY:-}" ]]; then
   export http_proxy="$APT_PROXY"
 fi
@@ -138,8 +150,10 @@ sync_dotfiles() {                   # $1=variant
     "$INC/usr/local/lib/dotfiles/disk-boot-probe" \
     "$INC/usr/local/lib/dotfiles/net-defense-probe" \
     "$INC/usr/local/lib/dotfiles/allowlist-ledgerctl" \
+    "$INC/usr/local/lib/dotfiles/threat-intel-update" \
     "$INC/usr/local/lib/dotfiles/nvidia-open-dkms-compat.sh" \
     "$INC/usr/lib/systemd/system-sleep/cyberpunk-suspend.sh" \
+    "$INC/opt/dotfiles/local_setup.sh" \
     "$INC/opt/dotfiles/config/conky/capture_data.py" \
     "$INC/opt/dotfiles/config/conky/inbound_data.py" \
     "$INC/opt/dotfiles/config/conky/allowlists_data.py" \
@@ -152,8 +166,18 @@ sync_dotfiles() {                   # $1=variant
     "$INC/opt/dotfiles/config/i3/scripts/power-policy.sh" \
     "$INC/opt/dotfiles/config/i3/scripts/toggle-sectop.sh" \
     "$INC/opt/dotfiles/config/polybar/scripts/security-status.sh" \
+    "$INC/opt/dotfiles/config/plasma/securitypanel/poller.py" \
     "$INC/opt/dotfiles/config/plasma/securitypanel/auto_baseline.py" \
+    "$INC/opt/dotfiles/scripts/apps-cli.sh" \
+    "$INC/opt/dotfiles/scripts/audit.sh" \
+    "$INC/opt/dotfiles/scripts/dotfiles-doctor.sh" \
     "$INC/opt/dotfiles/scripts/egress-lan-ctl.sh" \
+    "$INC/opt/dotfiles/scripts/install-apps.sh" \
+    "$INC/opt/dotfiles/scripts/install-deps.sh" \
+    "$INC/opt/dotfiles/scripts/install-nvidia.sh" \
+    "$INC/opt/dotfiles/scripts/install-shell.sh" \
+    "$INC/opt/dotfiles/scripts/provision-server.sh" \
+    "$INC/opt/dotfiles/scripts/verify-pins.sh" \
     "$INC/opt/dotfiles/scripts/yubikey-pam.sh" \
     "$INC/opt/dotfiles/scripts/sandbox-run.sh" \
     "$INC/opt/dotfiles/scripts/usbguard-ctl.sh" \
@@ -163,7 +187,20 @@ sync_dotfiles() {                   # $1=variant
     "$INC/opt/dotfiles/scripts/notes-ctl.sh" \
     "$INC/opt/dotfiles/scripts/security-audit.sh" \
     "$INC/opt/dotfiles/scripts/install-ai-tools.sh" \
+    "$INC/opt/dotfiles/tests/run-tests.sh" \
     2>/dev/null || true
+
+  # Stage canonical zero-PII /etc/hostname and /etc/hosts in includes.chroot so
+  # live-build never leaves a 0-byte /etc/hosts or leaks build-host hostname.
+  printf 'genericos\n' > "$INC/etc/hostname"
+  cat > "$INC/etc/hosts" <<'EOF'
+127.0.0.1	localhost
+127.0.1.1	genericos
+
+::1     localhost ip6-localhost ip6-loopback
+ff02::1 ip6-allnodes
+ff02::2 ip6-allrouters
+EOF
 
   # Stage NVIDIA Wayland environment drop-in ONLY on the nvidia variant;
   # shipping __GLX_VENDOR_LIBRARY_NAME=nvidia on universal (AMD/Intel) ISOs

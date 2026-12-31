@@ -217,3 +217,24 @@ if [ -f /usr/local/lib/dotfiles/dotfiles-seclog-rotate.c ] && command -v gcc >/d
   chmod 0700 /usr/local/lib/dotfiles/dotfiles-seclog-rotate
   rm -f /usr/local/lib/dotfiles/dotfiles-seclog-rotate.c
 fi
+
+# Compile + selftest first-party zero-telemetry eBPF guard helper
+if [ -f /usr/local/lib/dotfiles/dotfiles-ebpf-guard.c ] && command -v gcc >/dev/null 2>&1; then
+  gcc -O2 -Wall -Wextra -Werror -fPIE -pie -Wl,-z,relro,-z,now \
+    /usr/local/lib/dotfiles/dotfiles-ebpf-guard.c \
+    -o /usr/local/lib/dotfiles/dotfiles-ebpf-guard
+  /usr/local/lib/dotfiles/dotfiles-ebpf-guard --selftest
+  chown root:root /usr/local/lib/dotfiles/dotfiles-ebpf-guard
+  chmod 0700 /usr/local/lib/dotfiles/dotfiles-ebpf-guard
+  rm -f /usr/local/lib/dotfiles/dotfiles-ebpf-guard.c
+fi
+
+# Stage isolated root-owned forensics modules & threat-intel directory so
+# threat-intel-update and net-defense-probe work immediately post-install.
+install -d -m 0755 -o root -g root /usr/local/lib/dotfiles/forensics /var/lib/dotfiles/threat-intel
+for _fmod in proc_forensics.py health.py threat_intel.py; do
+  if [ -f "/opt/dotfiles/config/conky/${_fmod}" ]; then
+    install -m 0644 -o root -g root "/opt/dotfiles/config/conky/${_fmod}" \
+      "/usr/local/lib/dotfiles/forensics/${_fmod}"
+  fi
+done

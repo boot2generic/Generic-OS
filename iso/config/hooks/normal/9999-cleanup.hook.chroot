@@ -57,9 +57,12 @@ apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 rm -rf /tmp/dotfiles-setup.* 2>/dev/null || true
 
-# Scrub build-host logs, DKMS build logs, histories, and hostname/hosts so zero
-# personal/build-machine identity ever leaks into release ISOs.
+# Scrub build-host logs, DKMS build logs, histories, skel git reflogs, and
+# hostname/hosts (including live-build's `.orig` restore backups so
+# `lb chroot_hostname/hosts remove` never restores a 0-byte /etc/hosts or the
+# build host's /etc/hostname).
 printf 'genericos\n' > /etc/hostname
+[ -e /etc/hostname.orig ] && printf 'genericos\n' > /etc/hostname.orig
 cat > /etc/hosts <<'EOF'
 127.0.0.1	localhost
 127.0.1.1	genericos
@@ -68,6 +71,8 @@ cat > /etc/hosts <<'EOF'
 ff02::1 ip6-allnodes
 ff02::2 ip6-allrouters
 EOF
+[ -e /etc/hosts.orig ] && cp /etc/hosts /etc/hosts.orig
+find /etc/skel -type d -path '*/.git/logs' -exec rm -rf {} + 2>/dev/null || true
 rm -f /var/lib/dkms/*/*/build/make.log /var/lib/dkms/*/*/*/log/make.log \
       /var/log/*.log /var/log/dpkg.log* /var/log/alternatives.log* \
       /var/log/apt/* /var/cache/ldconfig/aux-cache \

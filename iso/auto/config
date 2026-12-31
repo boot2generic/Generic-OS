@@ -38,4 +38,6 @@ lb config noauto \
   --chroot-squashfs-compression-level "${SQUASHFS_LEVEL:-12}" \
   --iso-volume "$VOLID" \
   --iso-application "Generic-OS (${EDITION}/${VARIANT})" \
+  --iso-preparer "Generic-OS" \
+  --iso-publisher "Generic-OS" \
   "${@}"

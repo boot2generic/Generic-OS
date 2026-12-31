@@ -25,6 +25,7 @@
 !/validate-boot.sh
 !/validate-boot.py
 !/make-kali-key.sh
+!/package-release.sh
 !/auto/
 !/docs/
 !/editions/

@@ -1,0 +1,144 @@
+# Hermetic, zero-PII Generic-OS ISO builder & GitHub Releases publisher.
+#
+# Runs exclusively on ephemeral GitHub-hosted runners inside a fresh
+# Debian trixie container (`--hostname genericos`, `TZ=UTC`, scrubbed PVD & logs)
+# so ZERO personal/workstation hardware or user metadata ever enters a release ISO.
+#
+# Assets > 1900 MiB are automatically split by `iso/package-release.sh` into
+# `.iso.partNN` chunks + `.iso.parts.sha256` + `.iso.sha256` + `.iso.manifest.txt`
+# so every edition stays well under GitHub Releases' 2 GiB per-asset limit.
+name: Build & Publish Sanitized Generic-OS ISOs
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: 'Edition to build'
+        required: true
+        default: 'everything'
+        type: choice
+        options:
+          - everything
+          - security
+          - gaming
+      variant:
+        description: 'GPU variant'
+        required: true
+        default: 'universal'
+        type: choice
+        options:
+          - universal
+          - nvidia
+
+permissions:
+  contents: read
+
+jobs:
+  build-iso:
+    name: Build ${{ matrix.edition }} (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: everything
+            variant: universal
+          - edition: everything
+            variant: nvidia
+          - edition: security
+            variant: universal
+          - edition: gaming
+            variant: universal
+          - edition: gaming
+            variant: nvidia
+
+    steps:
+      - name: Filter matrix on manual workflow_dispatch
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IN_EDITION: ${{ inputs.edition }}
+          IN_VARIANT: ${{ inputs.variant }}
+          MAT_EDITION: ${{ matrix.edition }}
+          MAT_VARIANT: ${{ matrix.variant }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$IN_EDITION" = "security" ] && [ "$IN_VARIANT" = "nvidia" ]; then
+            echo "ERROR: security edition only supports the universal variant (no security/nvidia ISO)." >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && { [ "$MAT_EDITION" != "$IN_EDITION" ] || [ "$MAT_VARIANT" != "$IN_VARIANT" ]; }; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Reclaim runner disk space (~25 GB for live-build chroot + squashfs)
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/share/swift || true
+          df -h
+
+      - name: Checkout Generic-OS + dotfiles submodule
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install host ISO validation & packaging tools
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends file fdisk squashfs-tools xorriso
+
+      - name: Build sanitized ISO inside hermetic debian:trixie container
+        if: steps.filter.outputs.run == 'true'
+        env:
+          EDITION: ${{ matrix.edition }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          sudo NO_UPDATE_DOTFILES=1 ./iso/container-build.sh "$EDITION" "$VARIANT"
+          ls -lh iso/out/
+
+      - name: Validate ISO structure and squashfs contents
+        if: steps.filter.outputs.run == 'true'
+        run: sudo ./iso/validate-iso.sh iso/out/*.iso
+
+      - name: Reclaim live-build chroot/cache space before packaging (~23 GB)
+        if: steps.filter.outputs.run == 'true'
+        run: sudo rm -rf iso/chroot iso/binary iso/cache iso/.build && df -h
+
+      - name: Audit zero-PII ISO headers & package <2 GiB GitHub Release assets
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          ./iso/package-release.sh --selftest
+          ./iso/package-release.sh --out-dir release-assets --max-part-mib 1900 iso/out/*.iso
+          ls -lh release-assets/
+
+      - name: Publish packaged ISO assets to GitHub Release (on v* tag push)
+        if: steps.filter.outputs.run == 'true' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          created=0
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              created=1
+              break
+            fi
+            if gh release create "$TAG" \
+              --title "Generic-OS ${TAG}" \
+              --notes "Sanitized, zero-PII Generic-OS live/install ISOs built on ephemeral GitHub runners. See \`*.iso.manifest.txt\` for SHA-256 verification and multi-part reassembly (\`cat *.iso.part[0-9][0-9] > *.iso && sha256sum -c *.iso.sha256\`)."; then
+              created=1
+              break
+            fi
+            sleep $((attempt * 2))
+          done
+          [ "$created" = 1 ] || { echo "ERROR: GitHub Release $TAG not available after retries" >&2; exit 1; }
+          gh release upload "$TAG" release-assets/* --clobber

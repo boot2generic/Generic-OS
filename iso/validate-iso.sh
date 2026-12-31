@@ -10,6 +10,7 @@
 # Structural checks need no root. Content checks mount the ISO + its squashfs,
 # which needs root — run the whole script with sudo to include them.
 set -uo pipefail
+CALLER_PWD="$(pwd)"
 cd "$(dirname "$0")" || exit 2
 
 # Tee everything to a log so results can be shared/reviewed. Colors are only
@@ -151,7 +152,17 @@ content(){  # $1=iso $2=edition $3=variant
   chk_file "$sq" usr/local/lib/dotfiles/critfile-hashes
   chk_file "$sq" usr/local/lib/dotfiles/disk-boot-probe
   chk_file "$sq" usr/local/lib/dotfiles/net-defense-probe
+  chk_file "$sq" usr/local/lib/dotfiles/threat-intel-update
+  chk_file "$sq" usr/local/lib/dotfiles/dotfiles-ebpf-guard
+  chk_file "$sq" usr/local/lib/dotfiles/forensics/threat_intel.py
   chk_file "$sq" usr/local/lib/dotfiles/nvidia-open-dkms-compat.sh
+  chk_file "$sq" etc/hosts
+  chk_grep "$sq" etc/hostname '^genericos$'
+  if find "$sq/etc/skel" -type d -path '*/.git/logs' -print -quit 2>/dev/null | grep -q .; then
+    f "found unscrubbed .git/logs under /etc/skel (UTS hostname leak)"
+  else
+    p "zero .git/logs under /etc/skel"
+  fi
   chk_absent "$sq" etc/skel/.config/autostart/conky.desktop
   chk_absent "$sq" usr/bin/conky
   chk_absent "$sq" etc/skel/.config/conky/baseline-usb.txt
@@ -288,13 +299,30 @@ boot(){  # $1=iso  (manual eyeball; proves bootloader+kernel+live system come up
 }
 
 # ---- args ----
+_resolve_caller_path() {
+  local p="$1"
+  if [[ "$p" == /* ]]; then
+    printf '%s' "$p"
+  elif [ -f "${CALLER_PWD}/${p}" ]; then
+    printf '%s' "${CALLER_PWD}/${p}"
+  else
+    printf '%s' "$p"
+  fi
+}
+
 BOOT_ISO=""
 ARGS=()
 while [ $# -gt 0 ]; do case "$1" in
-  --boot) BOOT_ISO="${2:-}"; shift 2 ;;
-  *) ARGS+=("$1"); shift ;;
+  --boot)
+    [ $# -ge 2 ] || { echo "ERROR: --boot requires an ISO path" >&2; exit 2; }
+    BOOT_ISO="$(_resolve_caller_path "$2")"; shift 2 ;;
+  *) ARGS+=("$(_resolve_caller_path "$1")"); shift ;;
 esac; done
-[ "${#ARGS[@]}" -gt 0 ] || ARGS=(out/*.iso)
+if [ "${#ARGS[@]}" -eq 0 ] && [ -n "$BOOT_ISO" ]; then
+  ARGS=("$BOOT_ISO")
+elif [ "${#ARGS[@]}" -eq 0 ]; then
+  ARGS=(out/*.iso)
+fi
 
 have file || { echo "need 'file' (sudo apt install file)"; exit 1; }
 have xorriso || w "xorriso not installed — El Torito check skipped (sudo apt install xorriso)"

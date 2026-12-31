@@ -151,8 +151,9 @@ def main():
             extracted = subprocess.run(["xorriso", "-osirrox", "on", "-indev", a.iso,
                                         "-extract", "/live/vmlinuz", f"{tmp}/vmlinuz",
                                         "-extract", "/live/initrd.img", f"{tmp}/initrd.img"],
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-        except FileNotFoundError:
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       timeout=120).returncode == 0
+        except (FileNotFoundError, subprocess.TimeoutExpired):
             extracted = False
         if not extracted:
             return bail("could not extract /live/vmlinuz + /live/initrd.img (need xorriso; valid ISO?)")
