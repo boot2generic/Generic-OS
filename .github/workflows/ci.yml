@@ -37,7 +37,7 @@ jobs:
           shellcheck -S warning \
             iso/build.sh iso/container-build.sh iso/check-packages.sh \
             iso/validate-iso.sh iso/validate-boot.sh iso/make-kali-key.sh \
-            iso/package-release.sh \
+            iso/package-release.sh iso/verify-ci.sh \
             iso/extras/apt-cacher.sh iso/auto/config iso/auto/build iso/auto/clean \
             iso/config/hooks/normal/0050-nvidia-driver.hook.chroot \
             iso/config/hooks/normal/0100-multiarch.hook.chroot \
