@@ -25,17 +25,20 @@ sudo ./build.sh security              # Build one edition
 sudo ./build.sh clean                 # Reset the build tree
 ```
 
-Default builds produce 5 ISOs named `out/<suite>-<edition>-<variant>.iso`: `everything` (`universal`, `nvidia`), `security` (`universal`), and `gaming` (`universal`, `nvidia`). Warm rebuilds reuse `cache/`, compress squashfs with zstd (`SQUASHFS_LEVEL`), and enable `dpkg` `force-unsafe-io` during chroot installation.
+Default builds produce role-separated and specialist ISOs named `out/<suite>-<edition>-<variant>.iso`: `desktop` (`universal`, `nvidia`), `server` (`universal`), `vm` (`universal`), `everything` (`universal`, `nvidia`), `security` (`universal`), and `gaming` (`universal`, `nvidia`). Warm rebuilds reuse `cache/`, compress squashfs with zstd (`SQUASHFS_LEVEL`), and enable `dpkg` `force-unsafe-io` during chroot installation.
 
 ## Editions
 
 Each edition is defined declaratively in `editions/<name>.env` and listed in `EDITIONS` inside `config.env`.
 
-| Edition | Stacks | Kali Repository | Kali Tools Embedded | App Tiers | GPU Variants |
+| Edition | Role / Desktop | Telemetry Mode | Stacks | App Tiers | GPU Variants |
 |---|---|---|---|---|---|
-| `everything` | `dev`, `security`, `gaming` | Yes (pinned low) | No | All | `universal`, `nvidia` |
-| `security` | `dev`, `security` | Yes (pinned low) | Curated set | All | `universal` |
-| `gaming` | `dev`, `gaming` | No | No | Tier 1 (core) | `universal`, `nvidia` |
+| `desktop` | Workstation (Plasma 6) | `workstation` | `dev` | Tier 1 | `universal`, `nvidia` |
+| `server` | Headless Server (no GUI) | `server` (raw) | Core security + SSH | None | `universal` |
+| `vm` | Development VM (i3 + SPICE) | `workstation` | `dev` | Tier 1 | `universal` |
+| `everything` | Full Workstation (Plasma 6) | `workstation` | `dev`, `security`, `gaming` | All | `universal`, `nvidia` |
+| `security` | Security Workstation (Plasma 6) | `workstation` | `dev`, `security` (+ Kali) | All | `universal` |
+| `gaming` | Gaming Workstation (Plasma 6) | `workstation` | `dev`, `gaming` | Tier 1 | `universal`, `nvidia` |
 
 To update desktop configs or applications, edit files under `../dotfiles/config/` or `../dotfiles/config/apps/apps.toml` and rebuild.
 

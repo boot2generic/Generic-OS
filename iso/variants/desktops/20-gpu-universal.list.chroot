@@ -1,5 +1,5 @@
 # Mesa + AMD/Intel userland + Vulkan. Works out-of-box on AMD/Intel.
-# i386 libs require multiarch (hook 0100) + contrib/non-free.
+# Staged on desktop/VM editions only (omitted on headless server ISOs).
 mesa-vulkan-drivers
 mesa-va-drivers
 libgl1-mesa-dri

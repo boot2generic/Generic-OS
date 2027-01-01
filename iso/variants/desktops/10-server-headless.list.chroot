@@ -1,0 +1,13 @@
+# Headless hardened server stack (zero X11, Wayland, Plasma, audio, or Calamares).
+# Offline bare-metal/VM installation is handled by /usr/local/sbin/generic-os-install.
+openssh-server
+fail2ban
+parted
+gdisk
+whiptail
+iproute2
+iputils-ping
+bind9-dnsutils
+tcpdump
+mtr-tiny
+squashfs-tools

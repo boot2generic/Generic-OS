@@ -13,6 +13,9 @@
 # 'User=generic' matches nothing there and SDDM just shows the normal greeter
 # (live-config itself only runs when booted with boot=live).
 set -e
+# shellcheck source=/dev/null
+. /etc/dotfiles-iso.env 2>/dev/null || true
+ISO_DESKTOP="${DESKTOP:-plasma}"
 
 mkdir -p /etc/live/config.conf.d
 cat > /etc/live/config.conf.d/zz-username.conf <<'EOF'
@@ -20,8 +23,10 @@ cat > /etc/live/config.conf.d/zz-username.conf <<'EOF'
 LIVE_USERNAME="generic"
 EOF
 
-mkdir -p /etc/sddm.conf.d
-cat > /etc/sddm.conf.d/zz-live-autologin.conf <<'EOF'
+case "$ISO_DESKTOP" in
+  plasma)
+    mkdir -p /etc/sddm.conf.d
+    cat > /etc/sddm.conf.d/zz-live-autologin.conf <<'EOF'
 # Live-session autologin (see 0800-live-autologin.hook.chroot). No-op once
 # installed (the live user 'generic' does not exist on the target).
 [Autologin]
@@ -29,3 +34,24 @@ User=generic
 Session=plasma
 Relogin=false
 EOF
+    ;;
+  i3)
+    mkdir -p /etc/lightdm/lightdm.conf.d
+    cat > /etc/lightdm/lightdm.conf.d/50-live-autologin.conf <<'EOF'
+# Live-session autologin for Generic-OS VM (i3) edition.
+[Seat:*]
+autologin-user=generic
+autologin-user-timeout=0
+autologin-session=i3
+EOF
+    ;;
+  headless)
+    mkdir -p /etc/systemd/system/getty@tty1.service.d
+    cat > /etc/systemd/system/getty@tty1.service.d/zz-live-autologin.conf <<'EOF'
+# Live-session TTY1 autologin for Generic-OS Server ISO (stripped on install).
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin generic --noclear %I $TERM
+EOF
+    ;;
+esac

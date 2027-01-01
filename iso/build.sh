@@ -118,7 +118,7 @@ update_dotfiles() {
 LISTS="config/package-lists"
 INC="config/includes.chroot"
 INC_BP="config/includes.chroot_before_packages"   # staged, build-only (force-unsafe-io)
-GENERATED_LISTS="25-gpu-nvidia 30-dev 40-security 50-gaming"
+GENERATED_LISTS="10-desktop-plasma 10-desktop-i3 10-server-headless 20-gpu-universal 25-gpu-nvidia 30-dev 40-security 50-gaming"
 
 clear_generated_lists() { for l in $GENERATED_LISTS; do rm -f "$LISTS/$l.list.chroot"; done; }
 # live.list.chroot is lb-config-generated too (container-build.sh's clean and
@@ -151,6 +151,7 @@ sync_dotfiles() {                   # $1=variant
     "$INC/usr/local/lib/dotfiles/net-defense-probe" \
     "$INC/usr/local/lib/dotfiles/allowlist-ledgerctl" \
     "$INC/usr/local/lib/dotfiles/threat-intel-update" \
+    "$INC/usr/local/lib/dotfiles/apt-post-invoke-sync" \
     "$INC/usr/local/lib/dotfiles/nvidia-open-dkms-compat.sh" \
     "$INC/usr/lib/systemd/system-sleep/cyberpunk-suspend.sh" \
     "$INC/opt/dotfiles/local_setup.sh" \
@@ -189,6 +190,13 @@ sync_dotfiles() {                   # $1=variant
     "$INC/opt/dotfiles/scripts/install-ai-tools.sh" \
     "$INC/opt/dotfiles/tests/run-tests.sh" \
     2>/dev/null || true
+
+  # Stage offline CLI/TUI server installer into /usr/local/sbin so headless
+  # server ISOs can install offline without Calamares or X11.
+  if [[ -f "$ISO_DIR/extras/installer/generic-os-install" ]]; then
+    install -D -m 0755 -o root -g root "$ISO_DIR/extras/installer/generic-os-install" \
+      "$INC/usr/local/sbin/generic-os-install"
+  fi
 
   # Stage canonical zero-PII /etc/hostname and /etc/hosts in includes.chroot so
   # live-build never leaves a 0-byte /etc/hosts or leaks build-host hostname.
@@ -257,9 +265,26 @@ EOF
   fi
 }
 
-stage_lists() {                     # $1=stacks  $2=variant
-  local s f
+stage_lists() {                     # $1=stacks  $2=variant  $3=desktop
+  local s f desktop="${3:-plasma}"
   clear_generated_lists
+  case "$desktop" in
+    plasma)
+      cp "variants/desktops/10-desktop-plasma.list.chroot" "$LISTS/"
+      cp "variants/desktops/20-gpu-universal.list.chroot" "$LISTS/"
+      ;;
+    i3)
+      cp "variants/desktops/10-desktop-i3.list.chroot" "$LISTS/"
+      cp "variants/desktops/20-gpu-universal.list.chroot" "$LISTS/"
+      ;;
+    headless)
+      cp "variants/desktops/10-server-headless.list.chroot" "$LISTS/"
+      ;;
+    *)
+      echo "build.sh: unknown DESKTOP '$desktop' (have: plasma, i3, headless)"
+      exit 1
+      ;;
+  esac
   # Hard-fail on an unknown/typo'd stack rather than silently shipping an ISO
   # missing that stack's packages.
   for s in $1; do
@@ -330,13 +355,15 @@ EOF
   return 0
 }
 
-stage_env() {                       # $1=edition $2=app-tiers $3=kali-tools $4=backports $5=gaming $6=variant
-  printf 'EDITION=%s\nAPPS_TIERS=%s\nKALI_TOOLS=%s\nBACKPORTS=%s\nGAMING=%s\nVARIANT=%s\nSUITE=%s\n' \
-    "$1" "${2:-}" "${3:-0}" "${4:-0}" "${5:-0}" "${6:-universal}" "$DEBIAN_SUITE" > "$INC/etc/dotfiles-iso.env"
+stage_env() {                       # $1=edition $2=app-tiers $3=kali-tools $4=backports $5=gaming $6=variant $7=role $8=desktop $9=telemetry-mode
+  printf 'EDITION=%s\nAPPS_TIERS=%s\nKALI_TOOLS=%s\nBACKPORTS=%s\nGAMING=%s\nVARIANT=%s\nSUITE=%s\nROLE=%s\nDESKTOP=%s\nTELEMETRY_MODE=%s\n' \
+    "$1" "${2:-}" "${3:-0}" "${4:-0}" "${5:-0}" "${6:-universal}" "$DEBIAN_SUITE" \
+    "${7:-desktop}" "${8:-plasma}" "${9:-workstation}" > "$INC/etc/dotfiles-iso.env"
 }
 
 build_one() {                       # $1=edition  [$2=variant (default: all)]
   local e="$1" want="${2:-}" v gaming=0
+  ROLE="desktop"; DESKTOP="plasma"; TELEMETRY_MODE="workstation"
   STACKS=""; KALI_REPO=0; KALI_TOOLS=0; BACKPORTS=0; APPS_TIERS=""; VARIANTS=""
   # shellcheck source=/dev/null
   . "editions/$e.env"
@@ -346,11 +373,11 @@ build_one() {                       # $1=edition  [$2=variant (default: all)]
   [[ " $STACKS " == *" gaming "* ]] && gaming=1
   for v in ${want:-$VARIANTS}; do
     local t0=$SECONDS
-    printf '%s\n%s═══ %s / %s  (suite=%s)  stacks:[%s] kali:%s ═══%s\n' \
-      "" "$c_b" "$e" "$v" "$DEBIAN_SUITE" "$STACKS" "$KALI_REPO" "$c_0"
+    printf '%s\n%s═══ %s / %s  (role=%s desktop=%s suite=%s)  stacks:[%s] kali:%s ═══%s\n' \
+      "" "$c_b" "$e" "$v" "$ROLE" "$DESKTOP" "$DEBIAN_SUITE" "$STACKS" "$KALI_REPO" "$c_0"
     say "[1/5] cleaning previous build state…";            ./auto/clean || true
     say "[2/5] syncing dotfiles into chroot tree…";        sync_dotfiles "$v"
-    say "[3/5] staging package lists + Kali/backports/extras…"; stage_lists "$STACKS" "$v"; stage_kali "$KALI_REPO" "$KALI_TOOLS"; stage_backports "$BACKPORTS"; stage_nvidia_repo "$v"; stage_env "$e" "$APPS_TIERS" "$KALI_TOOLS" "$BACKPORTS" "$gaming" "$v"
+    say "[3/5] staging package lists + Kali/backports/extras…"; stage_lists "$STACKS" "$v" "$DESKTOP"; stage_kali "$KALI_REPO" "$KALI_TOOLS"; stage_backports "$BACKPORTS"; stage_nvidia_repo "$v"; stage_env "$e" "$APPS_TIERS" "$KALI_TOOLS" "$BACKPORTS" "$gaming" "$v" "$ROLE" "$DESKTOP" "$TELEMETRY_MODE"
     say "[4/5] lb config (resolving live-build tree)…";    EDITION="$e" VARIANT="$v" ./auto/config
     say "[5/5] lb build — the long stage: bootstrap → packages → hooks → squashfs → ISO"
     say "      (progress streams below + heartbeat every 30s; full log: iso/build.log)"

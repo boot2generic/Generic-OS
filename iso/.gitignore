@@ -62,11 +62,9 @@
 !/config/hooks/normal/5025-nvidia-glx.hook.chroot
 !/config/hooks/normal/9999-cleanup.hook.chroot
 
-# package-lists/: our always-on lists only (25/30/40/50/live are staged/generated)
+# package-lists/: our always-on base list only (desktop/server/gpu/stack/live lists are staged per edition)
 /config/package-lists/*
 !/config/package-lists/00-base.list.chroot
-!/config/package-lists/10-desktop-plasma.list.chroot
-!/config/package-lists/20-gpu-universal.list.chroot
 
 # includes.chroot/: only the placeholder; all staged content is generated
 /config/includes.chroot/*

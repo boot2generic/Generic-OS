@@ -45,7 +45,7 @@ clean() {   # $1=purge → also drop the download cache and the runtime image
   rm -rf "${INC:?}/etc" "${INC:?}/usr" "${INC:?}/opt" config/includes.chroot_before_packages
   rm -rf .build chroot binary
   local l
-  for l in 25-gpu-nvidia 30-dev 40-security 50-gaming live; do rm -f "config/package-lists/$l.list.chroot"; done
+  for l in 10-desktop-plasma 10-desktop-i3 10-server-headless 20-gpu-universal 25-gpu-nvidia 30-dev 40-security 50-gaming live; do rm -f "config/package-lists/$l.list.chroot"; done
   if [ "$purge" = purge ]; then
     rm -rf cache
     echo "[container] purge complete (download cache + image removed)."

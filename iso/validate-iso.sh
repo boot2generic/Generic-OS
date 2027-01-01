@@ -43,10 +43,13 @@ chk_file(){ [ -s "$1/$2" ] && p "present: /$2"        || f "MISSING/empty: /$2";
 chk_absent(){ [ ! -e "$1/$2" ] && p "removed (build-only): /$2" || f "should NOT be on image: /$2"; }
 chk_grep(){ grep -q "$3" "$1/$2" 2>/dev/null && p "$2 contains '$3'" || f "$2 missing '$3'"; }
 
-structural(){  # $1=iso
-  local iso="$1" sz
+structural(){  # $1=iso $2=edition
+  local iso="$1" ed="${2:-desktop}" sz min_sz
   sz=$(stat -c%s "$iso" 2>/dev/null || echo 0)
-  [ "$sz" -gt $((1024*1024*1024)) ] && p "size $(numfmt --to=iec "$sz")" || f "size suspicious: $(numfmt --to=iec "$sz")"
+  min_sz=$((1024*1024*1024))
+  [ "$ed" = server ] && min_sz=$((400*1024*1024))
+  [ "$ed" = vm ] && min_sz=$((700*1024*1024))
+  [ "$sz" -gt "$min_sz" ] && p "size $(numfmt --to=iec "$sz")" || f "size suspicious: $(numfmt --to=iec "$sz")"
   local ft; ft=$(file -b "$iso")
   echo "$ft" | grep -q 'ISO 9660'                 && p "ISO 9660 filesystem"        || f "not an ISO 9660 image ($ft)"
   echo "$ft" | grep -qiE 'boot sector|bootable'   && p "BIOS-bootable (MBR/hybrid)" || w "no MBR boot sector in 'file' output"
@@ -76,64 +79,26 @@ content(){  # $1=iso $2=edition $3=variant
   [ -n "$sqfs" ] && p "/live/filesystem.squashfs present" || { f "squashfs missing from ISO"; return; }
   mount -o loop,ro "$sqfs" "$sq" 2>/dev/null || { f "could not mount squashfs (kernel zstd support?)"; return; }
 
-  # --- common to every edition ---
-  chk_pkg "$sq" plasma-desktop "Plasma desktop"
-  chk_pkg "$sq" sddm; chk_pkg "$sq" zsh; chk_pkg "$sq" tmux; chk_pkg "$sq" neovim
-  chk_pkg "$sq" alacritty; chk_pkg "$sq" calamares "Calamares installer"
-  # Installability: Calamares installs the target's bootloader using grub
-  # packages from THIS squashfs. If they're absent, the installed system won't
-  # boot (and /etc/default/grub — the NVIDIA cmdline target — won't exist).
+  local iso_desktop="plasma"
+  case "$ed" in
+    server) iso_desktop="headless" ;;
+    vm)     iso_desktop="i3" ;;
+  esac
+  chk_pkg_absent() { [ "$(pkg_ok "$1" "$2")" = n ] && p "excluded (${iso_desktop}): ${3:-$2}" || f "unexpected package on ${iso_desktop} ISO: ${3:-$2}"; }
+
+  # --- common to every edition (desktop, server, vm) ---
+  chk_pkg "$sq" zsh; chk_pkg "$sq" tmux; chk_pkg "$sq" neovim
   chk_pkg "$sq" grub2-common "grub2-common (update-grub for the install)"
-  # calamares-bootloader-config apt-installs grub-efi in the OFFLINE target:
-  # if it isn't already baked, every UEFI install FAILS at the bootloader step
-  # (observed live in the boot harness). Hard requirement, not a warning.
   chk_pkg "$sq" grub-efi-amd64 "grub-efi-amd64 (offline UEFI bootloader step)"
   chk_pkg "$sq" grub-efi "grub-efi metapackage (bootloader-config no-op)"
   chk_pkg "$sq" keyutils "keyutils (offline LUKS bootloader step)"
-  if grep -q 'offline-safe' "$sq/usr/share/calamares/helpers/calamares-bootloader-config" 2>/dev/null; then
-    p "calamares-bootloader-config is the offline-safe version (0860)"
-  else
-    f "calamares-bootloader-config NOT patched (0860 hook) — offline installs abort at bootloader"
-  fi
-  # sources-final writes the installed sources.list: without contrib/non-free
-  # the shipped nvidia/steam packages never receive updates post-install.
-  if grep -q 'main contrib non-free non-free-firmware' "$sq/usr/share/calamares/helpers/calamares-sources-final" 2>/dev/null; then
-    p "calamares-sources-final includes contrib + non-free components"
-  else
-    f "calamares-sources-final still writes 'main non-free-firmware' only (nvidia/steam updates unavailable post-install)"
-  fi
-  # DNS + time: the dotfiles configure systemd-resolved (DoT) + expect NTP.
-  # trixie split these out of systemd, so they must be listed as packages, and
-  # /etc/resolv.conf must point at the resolved stub — else DNS is dead and a
-  # wrong clock makes apt reject Debian signatures. (0700)
   chk_pkg "$sq" systemd-resolved "systemd-resolved (dotfiles DNS config target)"
   chk_pkg "$sq" systemd-timesyncd "systemd-timesyncd (NTP → correct clock → apt sigs verify)"
   chk_grep "$sq" etc/tmpfiles.d/00-resolv-conf-stub.conf 'stub-resolv.conf'
-  # backports must NOT be shipped as a separate .sources on the installed image:
-  # Calamares' sources-final already adds trixie-backports to sources.list, so a
-  # baked backports.sources makes apt warn "configured multiple times" (9999).
   chk_absent "$sq" etc/apt/sources.list.d/backports.sources
   chk_file "$sq" etc/default/grub
   chk_file "$sq" etc/skel/.zshrc
-  # Login shell actually zsh for created accounts (adduser = live user path).
   chk_grep "$sq" etc/adduser.conf 'DSHELL=/usr/bin/zsh'
-  # Calamares path: 3.3 reads user.shell (nested), NOT top-level userShell —
-  # an ISO without the nested key installs users with /bin/bash. Locate the
-  # file the way Calamares does (/etc/calamares wins over /usr/share).
-  local ucf
-  ucf=$(find "$sq/etc/calamares" "$sq/usr/share/calamares" -name users.conf 2>/dev/null | head -1)
-  if [ -n "$ucf" ] && grep -A3 '^user:' "$ucf" | grep -q 'shell: */usr/bin/zsh'; then
-    p "calamares users.conf sets nested user.shell=/usr/bin/zsh"
-  else
-    f "calamares users.conf missing nested 'user: shell: /usr/bin/zsh' (installed users get bash)"
-  fi
-  # Tier-1 app bake sentinel: 0300 is best-effort, so its total failure only
-  # WARNs in the build log — catch it here too. keepassxc is in every edition.
-  chk_pkg_opt "$sq" keepassxc "keepassxc (tier-1 app bake sentinel)"
-  chk_file "$sq" etc/skel/.config/kdeglobals
-  chk_file "$sq" etc/skel/.config/plasma/configure-power.sh
-  chk_file "$sq" etc/skel/.config/plasma/sync-lockscreen-wallpaper.py
-  chk_file "$sq" etc/skel/.config/plasma/kscreen-baseline.py
   chk_file "$sq" etc/skel/.config/conky/capture_data.py
   chk_file "$sq" etc/skel/.config/conky/inbound_data.py
   chk_file "$sq" etc/skel/.config/conky/allowlists_data.py
@@ -144,17 +109,14 @@ content(){  # $1=iso $2=edition $3=variant
   chk_file "$sq" etc/apparmor.d/dotfiles-sandboxed-viewers
   chk_absent "$sq" etc/usbguard/rules.conf
   chk_absent "$sq" etc/dotfiles/u2f_keys
-  chk_file "$sq" etc/skel/.local/share/plasma/plasmoids/org.dotfiles.securitypanel/metadata.json
-  chk_file "$sq" etc/skel/.local/share/dotfiles/securitypanel/poller.py
-  chk_file "$sq" etc/skel/.local/share/dotfiles/securitypanel/auto_baseline.py
-  chk_file "$sq" etc/skel/.config/systemd/user/dotfiles-security-panel.service
-  chk_file "$sq" etc/skel/.config/systemd/user/dotfiles-auto-baseline.service
   chk_file "$sq" usr/local/lib/dotfiles/critfile-hashes
   chk_file "$sq" usr/local/lib/dotfiles/disk-boot-probe
   chk_file "$sq" usr/local/lib/dotfiles/net-defense-probe
   chk_file "$sq" usr/local/lib/dotfiles/threat-intel-update
+  chk_file "$sq" usr/local/lib/dotfiles/apt-post-invoke-sync
   chk_file "$sq" usr/local/lib/dotfiles/dotfiles-ebpf-guard
   chk_file "$sq" usr/local/lib/dotfiles/forensics/threat_intel.py
+  chk_file "$sq" usr/local/lib/dotfiles/forensics/ebpf_client.py
   chk_file "$sq" usr/local/lib/dotfiles/nvidia-open-dkms-compat.sh
   chk_file "$sq" etc/hosts
   chk_grep "$sq" etc/hostname '^genericos$'
@@ -163,49 +125,93 @@ content(){  # $1=iso $2=edition $3=variant
   else
     p "zero .git/logs under /etc/skel"
   fi
-  chk_absent "$sq" etc/skel/.config/autostart/conky.desktop
-  chk_absent "$sq" usr/bin/conky
   chk_absent "$sq" etc/skel/.config/conky/baseline-usb.txt
   chk_absent "$sq" etc/skel/.config/conky/anchor-usb.txt
-  chk_file "$sq" etc/skel/.config/alacritty/alacritty.toml
-  # Branding (0850 hook): Welcome Center suppressed; Calamares says Generic OS.
-  # The kded6rc module disable is the one that actually works on trixie (the
-  # xdg-autostart override is belt-and-braces — plasma-welcome starts via kded).
-  # Live session identity (0800): named live user + SDDM autologin agree.
   chk_grep "$sq" etc/live/config.conf.d/zz-username.conf 'LIVE_USERNAME="generic"'
-  chk_grep "$sq" etc/sddm.conf.d/zz-live-autologin.conf 'User=generic'
-  # Anchor autoload=false to the module section. The plugin id kded6 actually
-  # honours is "kded_plasma-welcome" (library basename, kded_ prefix NOT
-  # stripped) — verified at runtime: with only [Module-plasma-welcome] the
-  # Welcome Center still autoloads. Require the working section.
-  if grep -A2 '^\[Module-kded_plasma-welcome\]' "$sq/etc/skel/.config/kded6rc" 2>/dev/null \
-     | grep -q 'autoload=false'; then
-    p "kded6rc disables kded_plasma-welcome module"
+
+  # --- role-specific checks (headless server vs i3 VM vs Plasma desktop) ---
+  if [ "$iso_desktop" = "headless" ]; then
+    chk_pkg "$sq" openssh-server "OpenSSH server"
+    chk_pkg "$sq" fail2ban "fail2ban"
+    chk_file "$sq" usr/local/sbin/generic-os-install
+    chk_grep "$sq" etc/dotfiles/telemetry-mode '^server$'
+    chk_file "$sq" etc/systemd/system/dotfiles-hidepid.service
+    chk_file "$sq" etc/systemd/system/getty@tty1.service.d/zz-live-autologin.conf
+    # Zero GUI / X11 / Wayland / audio / Calamares attack surface on Server ISO
+    chk_pkg_absent "$sq" plasma-desktop "Plasma desktop"
+    chk_pkg_absent "$sq" sddm "SDDM"
+    chk_pkg_absent "$sq" xserver-xorg-core "Xorg"
+    chk_pkg_absent "$sq" calamares "Calamares"
+    chk_pkg_absent "$sq" pipewire "PipeWire"
   else
-    f "kded6rc missing [Module-kded_plasma-welcome] autoload=false (Welcome Center will autostart)"
-  fi
-  chk_file "$sq" etc/skel/.config/autostart/org.kde.plasma-welcome.desktop
-  chk_grep "$sq" etc/skel/.config/autostart/org.kde.plasma-welcome.desktop 'Hidden=true'
-  # The check that actually decides at session start: LastSeenVersion in
-  # plasma-welcomerc must be far-future or the kded module launches the app.
-  chk_grep "$sq" etc/skel/.config/plasma-welcomerc 'LastSeenVersion=999'
-  chk_file "$sq" etc/skel/.config/wallpaper/wallpaper.png   # regression guard (deploy-abort bug)
-  # HOME=/etc/skel leakage guard: autostart Exec lines must not point at the
-  # skel copies (users' own config edits would silently do nothing) — and must
-  # use '~/' not '$HOME/': the xdg-autostart generator mangles $ into \$ and
-  # every wrapped entry then dies with exit 127 at login (verified live).
-  if grep -l '^Exec=.*/etc/skel/' "$sq"/etc/skel/.config/autostart/*.desktop >/dev/null 2>&1; then
-    f "skel autostart .desktop Exec still hardcodes /etc/skel (0200 rewrite missing)"
-  elif grep -l '^Exec=.*\$HOME' "$sq"/etc/skel/.config/autostart/*.desktop >/dev/null 2>&1; then
-    f "skel autostart Exec uses \$HOME (breaks under systemd xdg generator — use ~/)"
-  else
-    p "skel autostart Exec lines are per-user (~/ resolved)"
-  fi
-  local bd; bd=$(find "$sq/etc/calamares" "$sq/usr/share/calamares" -name branding.desc 2>/dev/null | head -1)
-  if [ -n "$bd" ]; then
-    grep -q 'Generic OS' "$bd" && p "Calamares branding says Generic OS" || f "Calamares branding.desc still says Debian"
-  else
-    w "no Calamares branding.desc found in squashfs"
+    chk_pkg "$sq" alacritty
+    chk_pkg "$sq" calamares "Calamares installer"
+    if grep -q 'offline-safe' "$sq/usr/share/calamares/helpers/calamares-bootloader-config" 2>/dev/null; then
+      p "calamares-bootloader-config is the offline-safe version (0860)"
+    else
+      f "calamares-bootloader-config NOT patched (0860 hook) — offline installs abort at bootloader"
+    fi
+    if grep -q 'main contrib non-free non-free-firmware' "$sq/usr/share/calamares/helpers/calamares-sources-final" 2>/dev/null; then
+      p "calamares-sources-final includes contrib + non-free components"
+    else
+      f "calamares-sources-final still writes 'main non-free-firmware' only (nvidia/steam updates unavailable post-install)"
+    fi
+    local ucf
+    ucf=$(find "$sq/etc/calamares" "$sq/usr/share/calamares" -name users.conf 2>/dev/null | head -1)
+    if [ -n "$ucf" ] && grep -A3 '^user:' "$ucf" | grep -q 'shell: */usr/bin/zsh'; then
+      p "calamares users.conf sets nested user.shell=/usr/bin/zsh"
+    else
+      f "calamares users.conf missing nested 'user: shell: /usr/bin/zsh' (installed users get bash)"
+    fi
+    chk_pkg_opt "$sq" keepassxc "keepassxc (tier-1 app bake sentinel)"
+    chk_file "$sq" etc/skel/.config/alacritty/alacritty.toml
+    chk_file "$sq" etc/skel/.config/wallpaper/wallpaper.png
+    if grep -l '^Exec=.*/etc/skel/' "$sq"/etc/skel/.config/autostart/*.desktop >/dev/null 2>&1; then
+      f "skel autostart .desktop Exec still hardcodes /etc/skel (0200 rewrite missing)"
+    elif grep -l '^Exec=.*\$HOME' "$sq"/etc/skel/.config/autostart/*.desktop >/dev/null 2>&1; then
+      f "skel autostart Exec uses \$HOME (breaks under systemd xdg generator — use ~/)"
+    else
+      p "skel autostart Exec lines are per-user (~/ resolved)"
+    fi
+    local bd; bd=$(find "$sq/etc/calamares" "$sq/usr/share/calamares" -name branding.desc 2>/dev/null | head -1)
+    if [ -n "$bd" ]; then
+      grep -q 'Generic OS' "$bd" && p "Calamares branding says Generic OS" || f "Calamares branding.desc still says Debian"
+    else
+      w "no Calamares branding.desc found in squashfs"
+    fi
+    if [ "$iso_desktop" = "plasma" ]; then
+      chk_pkg "$sq" plasma-desktop "Plasma desktop"
+      chk_pkg "$sq" sddm
+      chk_file "$sq" etc/skel/.config/kdeglobals
+      chk_file "$sq" etc/skel/.config/plasma/configure-power.sh
+      chk_file "$sq" etc/skel/.config/plasma/sync-lockscreen-wallpaper.py
+      chk_file "$sq" etc/skel/.config/plasma/kscreen-baseline.py
+      chk_file "$sq" etc/skel/.local/share/plasma/plasmoids/org.dotfiles.securitypanel/metadata.json
+      chk_file "$sq" etc/skel/.local/share/dotfiles/securitypanel/poller.py
+      chk_file "$sq" etc/skel/.local/share/dotfiles/securitypanel/auto_baseline.py
+      chk_file "$sq" etc/skel/.config/systemd/user/dotfiles-security-panel.service
+      chk_file "$sq" etc/skel/.config/systemd/user/dotfiles-auto-baseline.service
+      chk_absent "$sq" etc/skel/.config/autostart/conky.desktop
+      chk_absent "$sq" usr/bin/conky
+      chk_grep "$sq" etc/sddm.conf.d/zz-live-autologin.conf 'User=generic'
+      if grep -A2 '^\[Module-kded_plasma-welcome\]' "$sq/etc/skel/.config/kded6rc" 2>/dev/null \
+         | grep -q 'autoload=false'; then
+        p "kded6rc disables kded_plasma-welcome module"
+      else
+        f "kded6rc missing [Module-kded_plasma-welcome] autoload=false (Welcome Center will autostart)"
+      fi
+      chk_file "$sq" etc/skel/.config/autostart/org.kde.plasma-welcome.desktop
+      chk_grep "$sq" etc/skel/.config/autostart/org.kde.plasma-welcome.desktop 'Hidden=true'
+      chk_grep "$sq" etc/skel/.config/plasma-welcomerc 'LastSeenVersion=999'
+    elif [ "$iso_desktop" = "i3" ]; then
+      chk_pkg "$sq" i3-wm "i3 window manager"
+      chk_pkg "$sq" lightdm "LightDM"
+      chk_pkg "$sq" spice-vdagent "SPICE guest agent"
+      chk_file "$sq" etc/skel/.config/i3/config
+      chk_grep "$sq" etc/lightdm/lightdm.conf.d/50-live-autologin.conf 'autologin-user=generic'
+      chk_pkg_absent "$sq" plasma-desktop "Plasma desktop"
+      chk_pkg_absent "$sq" sddm "SDDM"
+    fi
   fi
   [ -f "$sq/etc/machine-id" ] && [ ! -s "$sq/etc/machine-id" ] && p "machine-id blanked (fresh per install)" || w "machine-id not empty"
   grep -q '^lbbuild:' "$sq/etc/passwd" 2>/dev/null && f "build user 'lbbuild' still present" || p "build user removed"
@@ -342,13 +348,15 @@ for iso in "${ARGS[@]}"; do
   newer=$(find build.sh config.env auto editions variants extras \
                config/hooks config/package-lists config/bootloaders \
                -type f \
+               ! -name '10-desktop-plasma.list.chroot' ! -name '10-desktop-i3.list.chroot' \
+               ! -name '10-server-headless.list.chroot' ! -name '20-gpu-universal.list.chroot' \
                ! -name '25-gpu-nvidia.list.chroot' ! -name '30-dev.list.chroot' \
                ! -name '40-security.list.chroot' ! -name '50-gaming.list.chroot' \
                ! -name 'live.list.chroot' \
                -newer "$iso" -print -quit 2>/dev/null)
   [ -n "$newer" ] && w "ISO predates a build-source change ($newer) — rebuild before trusting FAILs"
   before=$FAIL
-  structural "$iso"
+  structural "$iso" "$ed"
   content "$iso" "$ed" "$var"
   [ "$FAIL" -ne "$before" ] && overall=1
 done

@@ -1,9 +1,8 @@
-# Live core, installer, kernel + headers (DKMS), base CLI stack.
+# Live core, kernel + headers (DKMS), bootloader/LUKS, base CLI & security stack.
+# Desktop / server packages are staged per edition from variants/desktops/.
 live-boot
 live-config
 live-config-systemd
-calamares
-calamares-settings-debian
 # Bootloader + installer support — REQUIRED in the squashfs so Calamares can
 # install a BOOTABLE system on the target (BIOS + UEFI/Secure Boot) and format
 # the ESP / offer LUKS+LVM. Without these the installed disk won't boot.
@@ -67,9 +66,7 @@ powertop
 lm-sensors
 smartmontools
 nvme-cli
-pipewire-bin
 debsums
-libnotify-bin
 ufw
 unattended-upgrades
 auditd

@@ -50,6 +50,7 @@ if [ "$host_has_nonfree" = 0 ] && [ "$(id -u)" != 0 ]; then
 fi
 
 mapfile -t lists < <(ls config/package-lists/*.list.chroot \
+                        variants/desktops/*.list.chroot \
                         variants/stacks/*.list.chroot \
                         variants/nvidia/*.list.chroot 2>/dev/null)
 pkgs=$(cat "${lists[@]}" 2>/dev/null | grep -vE '^\s*#' | sed 's/#.*//' \

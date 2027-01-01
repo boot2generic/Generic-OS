@@ -2,10 +2,43 @@
 # Enable (never start — no systemd in chroot) the services the installed
 # system needs running on first boot.
 set -e
+# shellcheck source=/dev/null
+. /etc/dotfiles-iso.env 2>/dev/null || true
+ISO_DESKTOP="${DESKTOP:-plasma}"
 # Log (don't silently swallow) an enable failure: a missing unit usually means
 # a package list dropped the service, which we want visible in the build log.
 en() { systemctl enable "$1" 2>/dev/null || echo "WARN: could not enable $1 (unit present?)"; }
-en sddm
+case "$ISO_DESKTOP" in
+  plasma)
+    en sddm
+    ;;
+  i3)
+    en lightdm
+    ;;
+  headless)
+    en ssh
+    en fail2ban
+    # Remount /proc with hidepid=invisible on server boots so unprivileged
+    # users/services cannot enumerate other users' processes or command lines.
+    cat > /etc/systemd/system/dotfiles-hidepid.service <<'HP_EOF'
+[Unit]
+Description=Generic-OS Server /proc hidepid=invisible hardening
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/mount -o remount,hidepid=invisible /proc
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target
+HP_EOF
+    chmod 0644 /etc/systemd/system/dotfiles-hidepid.service
+    en dotfiles-hidepid.service
+    ;;
+esac
 en NetworkManager
 # DNS: the dotfiles set NetworkManager dns=systemd-resolved and ship a
 # DNS-over-TLS resolved.conf drop-in — resolved must be running for that to

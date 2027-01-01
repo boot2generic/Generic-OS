@@ -1,4 +1,9 @@
-# KDE Plasma 6 on Wayland + SDDM. Mirrors local_setup.sh DESKTOP_PLASMA_PACKAGES.
+# KDE Plasma 6 on Wayland + SDDM + graphical Calamares installer.
+# Mirrors local_setup.sh DESKTOP_PLASMA_PACKAGES.
+calamares
+calamares-settings-debian
+libnotify-bin
+pipewire-bin
 plasma-desktop
 plasma-workspace
 plasma-workspace-data

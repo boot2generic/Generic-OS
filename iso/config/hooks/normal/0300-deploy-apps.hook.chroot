@@ -6,7 +6,12 @@
 # binaries are baked. App configs land in /etc/skel (HOME override).
 # apt-mark manual guards against live-build pruning (Debian Bug#1062641).
 set -e
-. /etc/dotfiles-iso.env 2>/dev/null || true          # APPS_TIERS, passed by build.sh
+# shellcheck source=/dev/null
+. /etc/dotfiles-iso.env 2>/dev/null || true          # APPS_TIERS, ROLE, DESKTOP
+if [ "${DESKTOP:-plasma}" = "headless" ] || [ "${ROLE:-desktop}" = "server" ]; then
+  echo "0300: headless/server edition — skipping desktop GUI app bake"
+  exit 0
+fi
 TIER_ARG=""
 [ -n "${APPS_TIERS:-}" ] && TIER_ARG="--tier ${APPS_TIERS}"
 
@@ -15,7 +20,7 @@ before="$(mktemp)"; dpkg-query -W -f='${Package}\n' > "$before"
 # Desktop marker first, on its own: it must not be skippable by an app-install
 # failure below (it used to sit at the head of the same && chain).
 runuser -u lbbuild -- sh -c \
-  'mkdir -p /etc/skel/.config/dotfiles-state && echo plasma > /etc/skel/.config/dotfiles-state/desktop'
+  "mkdir -p /etc/skel/.config/dotfiles-state && printf '%s\n' '${DESKTOP:-plasma}' > /etc/skel/.config/dotfiles-state/desktop"
 
 # Best-effort by design (third-party repos can be down), but NEVER silent:
 # a bare `|| true` here once meant a total app-bake failure (network outage,

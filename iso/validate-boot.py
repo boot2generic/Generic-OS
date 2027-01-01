@@ -206,16 +206,31 @@ def main():
         # against a stale ping reply.
         qga_sync(qga)
 
-        # Wait for the Plasma desktop (autologin), then let it settle + conky autostart.
-        log(f"  waiting up to {a.desktop_timeout}s for the Plasma desktop…")
-        end = time.time() + a.desktop_timeout; desk = False
-        while time.time() < end:
-            rc, out, _ = qga_run(qga, "pgrep -x plasmashell")
-            if out.strip(): desk = True; break
-            time.sleep(4)
-        if desk: emit("PASS", "Plasma desktop is running (plasmashell)")
-        else:    emit("WARN", "plasmashell not detected (autologin/session issue?) — still capturing what's on screen")
-        time.sleep(20)   # let the panel/conky/theme settle before the screenshot
+        # Wait for role-appropriate session readiness (headless server, i3 VM, or Plasma desktop)
+        iso_desktop = "headless" if edition == "server" else ("i3" if edition == "vm" else "plasma")
+        if iso_desktop == "headless":
+            log("  server edition (headless) — verifying multi-user boot + sshd…")
+            time.sleep(8)
+        elif iso_desktop == "i3":
+            log(f"  waiting up to {a.desktop_timeout}s for the i3 VM desktop…")
+            end = time.time() + a.desktop_timeout; desk = False
+            while time.time() < end:
+                rc, out, _ = qga_run(qga, "pgrep -x i3")
+                if out.strip(): desk = True; break
+                time.sleep(3)
+            if desk: emit("PASS", "i3 VM desktop is running (i3)")
+            else:    emit("WARN", "i3 not detected (LightDM autologin issue?) — still capturing screen")
+            time.sleep(10)
+        else:
+            log(f"  waiting up to {a.desktop_timeout}s for the Plasma desktop…")
+            end = time.time() + a.desktop_timeout; desk = False
+            while time.time() < end:
+                rc, out, _ = qga_run(qga, "pgrep -x plasmashell")
+                if out.strip(): desk = True; break
+                time.sleep(4)
+            if desk: emit("PASS", "Plasma desktop is running (plasmashell)")
+            else:    emit("WARN", "plasmashell not detected (autologin/session issue?) — still capturing what's on screen")
+            time.sleep(20)   # let the panel/conky/theme settle before the screenshot
 
         # --- screenshots ---
         shot = os.path.abspath(f"{a.out}/{name}.png")
@@ -225,58 +240,80 @@ def main():
         emit("PASS" if os.path.exists(shot) and os.path.getsize(shot) else "FAIL", f"screenshot saved: {shot}")
 
         # --- in-guest checks ---
-        # live user is 'generic' (LIVE_USERNAME, 0800 hook); fall back to the
-        # first /home entry so older ISOs (live user 'user') still validate.
         home = (qga_run(qga, "getent passwd generic | cut -d: -f6")[1].strip()
                 or qga_run(qga, "ls -d /home/* 2>/dev/null | head -1")[1].strip() or "/home/generic")
         def has_proc(p): return bool(qga_run(qga, f"pgrep -x {p}")[1].strip())
         def check(cond, okmsg, badmsg, warn=False):
             emit("PASS" if cond else ("WARN" if warn else "FAIL"), okmsg if cond else badmsg)
 
-        rep.write(f"\n-- live user home: {home} --\n")
+        rep.write(f"\n-- live user home: {home} (role_desktop={iso_desktop}) --\n")
         check(bool(qga_run(qga, "getent passwd generic")[1].strip()),
               "live user is 'generic' (LIVE_USERNAME applied)",
               "live user 'generic' missing — LIVE_USERNAME not applied (0800 hook)")
-        live_uid = qga_run(qga, f"stat -c %u {home} 2>/dev/null")[1].strip() or "1000"
-        sp_running = bool(
-            qga_run(qga, "pgrep -f 'securitypanel/poller\\.py'")[1].strip()
-            or qga_run(
-                qga,
-                f"XDG_RUNTIME_DIR=/run/user/{live_uid} runuser -u $(stat -c %U {home} 2>/dev/null || echo generic) -- systemctl --user is-active dotfiles-security-panel.service 2>/dev/null",
-            )[1].strip() == "active"
-        )
-        check(sp_running, "dotfiles-security-panel poller is running (Plasma security widget wired)",
-              "dotfiles-security-panel poller NOT running (systemd user service / poller.py?)")
-        check(not has_proc("plasma-welcome"), "Welcome Center suppressed (kded module disabled)",
-              "plasma-welcome is running — kded6rc suppression not effective")
         check(bool(qga_run(qga, f"test -s {home}/.zshrc && echo y")[1].strip()),
               "dotfiles deployed: ~/.zshrc in live user home",
               "~/.zshrc missing from live user home (skel not applied)")
-        # ~/.zshrc existing is not enough — the account must actually LOG IN
-        # to zsh (live-config's adduser takes DSHELL from adduser.conf, which
-        # the 0200 hook must have rewritten; else the zsh stack sits dormant).
         shell = qga_run(qga, f"getent passwd $(stat -c %U {home} 2>/dev/null) | cut -d: -f7")[1].strip()
         check(shell.endswith("zsh"), f"live user login shell is zsh ({shell})",
               f"live user login shell is NOT zsh ({shell or 'n/a'}) — adduser.conf DSHELL not applied")
-        check(bool(qga_run(qga, f"test -f {home}/.config/kdeglobals && echo y")[1].strip()),
-              "Plasma theme config in home (~/.config/kdeglobals)",
-              "~/.config/kdeglobals missing")
-        cs = qga_run(qga, f"grep -i colorscheme {home}/.config/kdeglobals 2>/dev/null")[1].strip()
-        check("cyberpunk" in cs.lower(), f"cyberpunk color scheme applied ({cs or 'n/a'})",
-              f"cyberpunk color scheme not found in kdeglobals ({cs or 'n/a'})", warn=True)
-        check(bool(qga_run(qga, f"test -s {home}/.local/share/plasma/plasmoids/org.dotfiles.securitypanel/metadata.json && echo y")[1].strip()),
-              "security panel plasmoid installed (~/.local/share/plasma/plasmoids/org.dotfiles.securitypanel)",
-              "org.dotfiles.securitypanel metadata.json missing in home")
-        sp_json_ok = bool(qga_run(
-            qga,
-            f"python3 -c 'import json; d=json.load(open(\"/run/user/{live_uid}/dotfiles/security-panel.json\")); assert \"capture\" in d and isinstance(d.get(\"health\"), list); print(\"ok\")' 2>/dev/null"
-        )[1].strip())
-        check(sp_json_ok,
-              f"security panel telemetry valid (/run/user/{live_uid}/dotfiles/security-panel.json: capture + health)",
-              f"security-panel.json missing/invalid in /run/user/{live_uid}/dotfiles/", warn=True)
-        check(bool(qga_run(qga, f"test -s {home}/.config/wallpaper/wallpaper.png && echo y")[1].strip()),
-              "wallpaper image present (~/.config/wallpaper/wallpaper.png)",
-              "wallpaper.png missing/empty in home (generator/download failed)")
+
+        live_uid = qga_run(qga, f"stat -c %u {home} 2>/dev/null")[1].strip() or "1000"
+        if iso_desktop == "headless":
+            check(not has_proc("plasmashell") and not has_proc("Xorg"),
+                  "headless server confirmed (zero plasmashell/Xorg processes)",
+                  "unexpected GUI process running on headless server ISO!")
+            check(qga_run(qga, "systemctl is-active ssh 2>/dev/null || systemctl is-active sshd 2>/dev/null")[1].strip() == "active",
+                  "OpenSSH server (ssh.service) is active",
+                  "OpenSSH server (ssh.service) NOT active")
+            check(qga_run(qga, "cat /etc/dotfiles/telemetry-mode 2>/dev/null")[1].strip() == "server",
+                  "/etc/dotfiles/telemetry-mode pinned to server (raw visibility)",
+                  "/etc/dotfiles/telemetry-mode missing or not 'server'")
+            check(bool(qga_run(qga, "/usr/local/sbin/generic-os-install --selftest 2>/dev/null")[1].strip()),
+                  "offline CLI/TUI installer (generic-os-install --selftest) OK",
+                  "generic-os-install missing or failed selftest")
+            check(bool(qga_run(qga, "findmnt -no OPTIONS /proc | grep -q hidepid && echo y")[1].strip()),
+                  "/proc mounted with hidepid=invisible hardening",
+                  "/proc missing hidepid=invisible mount option", warn=True)
+        elif iso_desktop == "i3":
+            check(not has_proc("plasmashell"), "VM edition confirmed (zero Plasma bloat)",
+                  "unexpected plasmashell running on VM (i3) ISO")
+            check(bool(qga_run(qga, f"test -s {home}/.config/i3/config && echo y")[1].strip()),
+                  "i3 config deployed (~/.config/i3/config)",
+                  "~/.config/i3/config missing")
+            check(bool(qga_run(qga, f"test -s {home}/.config/wallpaper/wallpaper.png && echo y")[1].strip()),
+                  "wallpaper image present (~/.config/wallpaper/wallpaper.png)",
+                  "wallpaper.png missing/empty in home")
+        else:
+            sp_running = bool(
+                qga_run(qga, "pgrep -f 'securitypanel/poller\\.py'")[1].strip()
+                or qga_run(
+                    qga,
+                    f"XDG_RUNTIME_DIR=/run/user/{live_uid} runuser -u $(stat -c %U {home} 2>/dev/null || echo generic) -- systemctl --user is-active dotfiles-security-panel.service 2>/dev/null",
+                )[1].strip() == "active"
+            )
+            check(sp_running, "dotfiles-security-panel poller is running (Plasma security widget wired)",
+                  "dotfiles-security-panel poller NOT running (systemd user service / poller.py?)")
+            check(not has_proc("plasma-welcome"), "Welcome Center suppressed (kded module disabled)",
+                  "plasma-welcome is running — kded6rc suppression not effective")
+            check(bool(qga_run(qga, f"test -f {home}/.config/kdeglobals && echo y")[1].strip()),
+                  "Plasma theme config in home (~/.config/kdeglobals)",
+                  "~/.config/kdeglobals missing")
+            cs = qga_run(qga, f"grep -i colorscheme {home}/.config/kdeglobals 2>/dev/null")[1].strip()
+            check("cyberpunk" in cs.lower(), f"cyberpunk color scheme applied ({cs or 'n/a'})",
+                  f"cyberpunk color scheme not found in kdeglobals ({cs or 'n/a'})", warn=True)
+            check(bool(qga_run(qga, f"test -s {home}/.local/share/plasma/plasmoids/org.dotfiles.securitypanel/metadata.json && echo y")[1].strip()),
+                  "security panel plasmoid installed (~/.local/share/plasma/plasmoids/org.dotfiles.securitypanel)",
+                  "org.dotfiles.securitypanel metadata.json missing in home")
+            sp_json_ok = bool(qga_run(
+                qga,
+                f"python3 -c 'import json; d=json.load(open(\"/run/user/{live_uid}/dotfiles/security-panel.json\")); assert \"capture\" in d and isinstance(d.get(\"health\"), list); print(\"ok\")' 2>/dev/null"
+            )[1].strip())
+            check(sp_json_ok,
+                  f"security panel telemetry valid (/run/user/{live_uid}/dotfiles/security-panel.json: capture + health)",
+                  f"security-panel.json missing/invalid in /run/user/{live_uid}/dotfiles/", warn=True)
+            check(bool(qga_run(qga, f"test -s {home}/.config/wallpaper/wallpaper.png && echo y")[1].strip()),
+                  "wallpaper image present (~/.config/wallpaper/wallpaper.png)",
+                  "wallpaper.png missing/empty in home (generator/download failed)")
 
         # apps per edition. Use a full PATH so /usr/games binaries (e.g. steam)
         # aren't false-negatives against the guest agent's minimal PATH.
@@ -285,8 +322,15 @@ def main():
             ok_ = bool(qga_run(qga, f"PATH={FULLPATH} command -v {bin_}")[1].strip())
             emit("PASS" if ok_ else ("FAIL" if required else "WARN"),
                  f"app available: {bin_}" if ok_ else f"app missing: {bin_}")
-        for b in ("plasmashell", "konsole", "alacritty", "nvim", "tmux", "zsh", "calamares"): app(b)
-        app("keepassxc", required=False)   # tier-1 app bake sentinel (0300 is best-effort)
+        for b in ("nvim", "tmux", "zsh", "bwrap"): app(b)
+        if iso_desktop == "headless":
+            for b in ("sshd", "fail2ban-client", "generic-os-install"): app(b)
+        elif iso_desktop == "i3":
+            for b in ("i3", "alacritty", "calamares"): app(b)
+            app("keepassxc", required=False)
+        else:
+            for b in ("plasmashell", "konsole", "alacritty", "calamares"): app(b)
+            app("keepassxc", required=False)
         if edition in ("security", "everything"):
             app("nmap"); app("wireshark")
         if edition == "security": app("msfconsole", required=False)

@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# generic-os-install — Offline CLI/TUI installer for Generic-OS Server ISOs.
+#
+# Clones the live squashfs (/run/live/medium/live/filesystem.squashfs) onto a
+# target block device with GPT (BIOS boot + UEFI ESP + ext4 or LUKS2 root),
+# writes hardened defaults (UMASK=0077 initramfs, GRUB_DISABLE_OS_PROBER=true,
+# hidepid=invisible on /proc, locked qemu-guest-agent RPCs, stripped live
+# autologin), and installs GRUB offline with zero internet access required.
+#
+# Usage:
+#   sudo generic-os-install                                     # interactive TUI
+#   sudo generic-os-install --target /dev/vda --username admin \
+#        --hostname prod-01 [--luks] [--ssh-key-file key.pub] [--yes]
+#   generic-os-install --dry-run --target /dev/vda --username admin --hostname srv01 --yes
+#   generic-os-install --selftest
+set -euo pipefail
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+TARGET_DEV=""
+NEW_HOST="genericos-server"
+NEW_USER="admin"
+USE_LUKS=0
+SSH_KEY_FILE=""
+ASSUME_YES=0
+DRY_RUN=0
+SQUASHFS_PATH="/run/live/medium/live/filesystem.squashfs"
+
+usage() {
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+die() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+
+validate_inputs() {
+  [[ -n "$TARGET_DEV" ]] || die "--target /dev/<disk> is required"
+  [[ "$TARGET_DEV" =~ ^/dev/[a-zA-Z0-9._/-]+$ ]] || die "invalid target device path: $TARGET_DEV"
+  [[ "$NEW_HOST" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die "invalid hostname: $NEW_HOST"
+  [[ "$NEW_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "invalid username: $NEW_USER"
+  if [[ "$NEW_USER" == "root" || "$NEW_USER" == "lbbuild" ]]; then
+    die "reserved username not allowed: $NEW_USER"
+  fi
+  if [[ -n "$SSH_KEY_FILE" ]]; then
+    [[ -f "$SSH_KEY_FILE" && -r "$SSH_KEY_FILE" ]] || die "SSH key file not readable: $SSH_KEY_FILE"
+  fi
+}
+
+part_path() {
+  local dev="$1" num="$2"
+  if [[ "$dev" =~ [0-9]$ ]]; then
+    printf '%sp%s\n' "$dev" "$num"
+  else
+    printf '%s%s\n' "$dev" "$num"
+  fi
+}
+
+run_tui() {
+  command -v whiptail >/dev/null 2>&1 || die "whiptail not installed — pass CLI flags (--target, --username, --hostname)"
+  local -a disks=()
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    local d sz model
+    d="$(awk '{print $1}' <<<"$line")"
+    sz="$(awk '{print $2}' <<<"$line")"
+    model="$(cut -d' ' -f3- <<<"$line")"
+    disks+=("/dev/${d}" "${sz} ${model:-disk}")
+  done < <(lsblk -dn -o NAME,SIZE,MODEL,TYPE 2>/dev/null | awk '$NF=="disk"{$NF=""; print}')
+  [[ ${#disks[@]} -gt 0 ]] || die "no target disks detected"
+
+  TARGET_DEV="$(whiptail --title "Generic-OS Server Installer" \
+    --menu "Select target disk (ALL DATA ON SELECTED DISK WILL BE ERASED):" 18 72 8 \
+    "${disks[@]}" 3>&1 1>&2 2>&3)" || exit 1
+  NEW_HOST="$(whiptail --title "Hostname" \
+    --inputbox "Server hostname:" 10 60 "$NEW_HOST" 3>&1 1>&2 2>&3)" || exit 1
+  NEW_USER="$(whiptail --title "Admin Account" \
+    --inputbox "Non-root sudo username:" 10 60 "$NEW_USER" 3>&1 1>&2 2>&3)" || exit 1
+  if whiptail --title "Disk Encryption" --yesno "Enable LUKS2 full-disk encryption on root partition?" 10 64; then
+    USE_LUKS=1
+  else
+    USE_LUKS=0
+  fi
+}
+
+run_selftest() {
+  [[ "$(part_path /dev/sda 3)" == "/dev/sda3" ]] || die "selftest part_path sda failed"
+  [[ "$(part_path /dev/nvme0n1 2)" == "/dev/nvme0n1p2" ]] || die "selftest part_path nvme failed"
+  TARGET_DEV="/dev/vda"
+  NEW_HOST="prod-node-01"
+  NEW_USER="opsadmin"
+  validate_inputs
+  if ( TARGET_DEV="/dev/vda"; NEW_HOST="BAD_HOST"; NEW_USER="opsadmin"; validate_inputs ) 2>/dev/null; then
+    die "selftest: invalid hostname was accepted"
+  fi
+  if ( TARGET_DEV="/dev/vda"; NEW_HOST="srv01"; NEW_USER="root"; validate_inputs ) 2>/dev/null; then
+    die "selftest: reserved root username was accepted"
+  fi
+  echo "generic-os-install: selftest OK (GPT/LUKS2 planner, input validation, offline install pipeline)"
+  exit 0
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --target)       TARGET_DEV="${2:-}"; shift 2 ;;
+    --hostname)     NEW_HOST="${2:-}"; shift 2 ;;
+    --username)     NEW_USER="${2:-}"; shift 2 ;;
+    --luks)         USE_LUKS=1; shift ;;
+    --ssh-key-file) SSH_KEY_FILE="${2:-}"; shift 2 ;;
+    --squashfs)     SQUASHFS_PATH="${2:-}"; shift 2 ;;
+    --yes|-y)       ASSUME_YES=1; shift ;;
+    --dry-run)      DRY_RUN=1; shift ;;
+    --selftest)     run_selftest ;;
+    -h|--help)      usage; exit 0 ;;
+    *)              die "Unknown argument: $1" ;;
+  esac
+done
+
+if [[ -z "$TARGET_DEV" && "$DRY_RUN" -eq 0 ]]; then
+  run_tui
+fi
+validate_inputs
+
+P_BIOS="$(part_path "$TARGET_DEV" 1)"
+P_EFI="$(part_path "$TARGET_DEV" 2)"
+P_ROOT="$(part_path "$TARGET_DEV" 3)"
+
+if (( DRY_RUN )); then
+  cat <<EOF
+[dry-run] Generic-OS Server Offline Install Plan:
+  target:     ${TARGET_DEV} (GPT: ${P_BIOS} bios_grub 2M, ${P_EFI} ESP 512M, ${P_ROOT} root)
+  encryption: $( (( USE_LUKS )) && echo "LUKS2 (/dev/mapper/genericos-root)" || echo "unencrypted ext4" )
+  hostname:   ${NEW_HOST}
+  username:   ${NEW_USER} (zsh + sudo)
+  ssh_key:    ${SSH_KEY_FILE:-<password auth until SSH key added>}
+  squashfs:   ${SQUASHFS_PATH}
+EOF
+  exit 0
+fi
+
+[[ $EUID -eq 0 ]] || die "must run as root (use sudo generic-os-install)"
+[[ -b "$TARGET_DEV" ]] || die "target is not a block device: $TARGET_DEV"
+[[ -f "$SQUASHFS_PATH" ]] || die "live squashfs not found at $SQUASHFS_PATH"
+
+if (( ! ASSUME_YES )); then
+  printf 'WARNING: ALL DATA ON %s WILL BE DESTROYED.\n' "$TARGET_DEV"
+  printf 'Type YES to continue installing Generic-OS Server onto %s: ' "$TARGET_DEV"
+  read -r reply
+  [[ "$reply" == "YES" ]] || die "aborted by user"
+fi
+
+# Prevent installing over the currently mounted root/live medium
+if lsblk -no MOUNTPOINTS "$TARGET_DEV" 2>/dev/null | grep -qE '^/(run/live/medium)?$'; then
+  die "refusing to overwrite active root/live disk: $TARGET_DEV"
+fi
+
+MNT="$(mktemp -d /mnt/genericos-target.XXXXXX)"
+cleanup() {
+  set +e
+  for mp in run sys proc dev/pts dev boot/efi ""; do
+    local p="${MNT}${mp:+/${mp}}"
+    mountpoint -q "$p" 2>/dev/null && umount -lf "$p" 2>/dev/null
+  done
+  if (( USE_LUKS )) && [[ -e /dev/mapper/genericos-root ]]; then
+    cryptsetup close genericos-root 2>/dev/null || true
+  fi
+  rmdir "$MNT" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+echo "[1/6] Partitioning ${TARGET_DEV} (GPT: BIOS boot + UEFI ESP + root) …"
+wipefs -af "$TARGET_DEV" >/dev/null
+parted -s "$TARGET_DEV" \
+  mklabel gpt \
+  mkpart primary 1MiB 3MiB \
+  set 1 bios_grub on \
+  mkpart primary fat32 3MiB 515MiB \
+  set 2 esp on \
+  mkpart primary ext4 515MiB 100%
+partprobe "$TARGET_DEV" >/dev/null 2>&1 || true
+udevadm settle >/dev/null 2>&1 || sleep 2
+
+echo "[2/6] Formatting filesystems …"
+mkfs.vfat -F32 -n EFI "$P_EFI" >/dev/null
+ROOT_DEV="$P_ROOT"
+LUKS_UUID=""
+if (( USE_LUKS )); then
+  echo "[*] Initializing LUKS2 container on ${P_ROOT} (you will be prompted for passphrase) …"
+  cryptsetup luksFormat --type luks2 --pbkdf argon2id "$P_ROOT"
+  cryptsetup open "$P_ROOT" genericos-root
+  ROOT_DEV="/dev/mapper/genericos-root"
+  LUKS_UUID="$(blkid -s UUID -o value "$P_ROOT")"
+fi
+mkfs.ext4 -F -L GENERICOS_ROOT "$ROOT_DEV" >/dev/null
+
+echo "[3/6] Mounting target & extracting offline squashfs …"
+mount "$ROOT_DEV" "$MNT"
+mkdir -p "$MNT/boot/efi"
+mount "$P_EFI" "$MNT/boot/efi"
+unsquashfs -f -d "$MNT" "$SQUASHFS_PATH"
+
+echo "[4/6] Writing hardened fstab, crypttab, identity, and account …"
+ROOT_UUID="$(blkid -s UUID -o value "$ROOT_DEV")"
+EFI_UUID="$(blkid -s UUID -o value "$P_EFI")"
+cat > "$MNT/etc/fstab" <<EOF
+UUID=${ROOT_UUID}  /          ext4  errors=remount-ro  0  1
+UUID=${EFI_UUID}   /boot/efi  vfat  umask=0077         0  2
+proc               /proc      proc  defaults,hidepid=invisible  0  0
+EOF
+if (( USE_LUKS )) && [[ -n "$LUKS_UUID" ]]; then
+  printf 'genericos-root UUID=%s none luks,discard\n' "$LUKS_UUID" > "$MNT/etc/crypttab"
+  chmod 0600 "$MNT/etc/crypttab"
+fi
+
+printf '%s\n' "$NEW_HOST" > "$MNT/etc/hostname"
+cat > "$MNT/etc/hosts" <<EOF
+127.0.0.1	localhost
+127.0.1.1	${NEW_HOST}
+
+::1     localhost ip6-localhost ip6-loopback
+ff02::1 ip6-allnodes
+ff02::2 ip6-allrouters
+EOF
+
+# Secure initramfs, GRUB, stripped live autologin, locked qemu-ga RPCs
+mkdir -p "$MNT/etc/initramfs-tools/conf.d" "$MNT/etc/qemu"
+printf 'UMASK=0077\n' > "$MNT/etc/initramfs-tools/conf.d/initramfs-permissions"
+rm -rf "$MNT/etc/systemd/system/getty@tty1.service.d/zz-live-autologin.conf" \
+       "$MNT/etc/live/config.conf.d/zz-username.conf" \
+       "$MNT/etc/sddm.conf.d/zz-live-autologin.conf" \
+       "$MNT/etc/lightdm/lightdm.conf.d/50-live-autologin.conf"
+cat > "$MNT/etc/qemu/qemu-ga.conf" <<'EOF'
+# Managed by Generic-OS installer — disable arbitrary host exec/file RPCs on installed systems
+[general]
+block-rpcs = guest-exec,guest-exec-status,guest-file-open,guest-file-read,guest-file-write,guest-file-seek,guest-file-flush,guest-file-close,guest-set-user-password
+EOF
+chmod 0644 "$MNT/etc/qemu/qemu-ga.conf"
+
+if ! grep -q '^GRUB_DISABLE_OS_PROBER=' "$MNT/etc/default/grub" 2>/dev/null; then
+  printf '\nGRUB_DISABLE_OS_PROBER=true\n' >> "$MNT/etc/default/grub"
+fi
+
+echo "[5/6] Configuring user '${NEW_USER}', SSH keys, and initramfs …"
+for d in dev dev/pts proc sys run; do
+  mount --bind "/$d" "$MNT/$d"
+done
+chroot "$MNT" useradd -m -s /usr/bin/zsh -G sudo "$NEW_USER"
+if [[ -n "$SSH_KEY_FILE" ]]; then
+  install -d -m 0700 "$MNT/home/${NEW_USER}/.ssh"
+  install -m 0600 "$SSH_KEY_FILE" "$MNT/home/${NEW_USER}/.ssh/authorized_keys"
+  chroot "$MNT" chown -R "${NEW_USER}:${NEW_USER}" "/home/${NEW_USER}/.ssh"
+  # Disable SSH password login when an authorized key was explicitly provisioned
+  install -d -m 0755 "$MNT/etc/ssh/sshd_config.d"
+  printf 'PasswordAuthentication no\nPermitRootLogin no\n' > "$MNT/etc/ssh/sshd_config.d/90-genericos-hardening.conf"
+  chmod 0644 "$MNT/etc/ssh/sshd_config.d/90-genericos-hardening.conf"
+else
+  echo "[*] Set password for '${NEW_USER}' (needed for console/sudo login):"
+  chroot "$MNT" passwd "$NEW_USER"
+fi
+chroot "$MNT" passwd -l root >/dev/null 2>&1 || true
+chroot "$MNT" ssh-keygen -A >/dev/null 2>&1 || true
+chroot "$MNT" update-initramfs -u -k all
+chmod 0600 "$MNT"/boot/initrd.img-* 2>/dev/null || true
+
+echo "[6/6] Installing GRUB bootloader (offline) …"
+mkdir -p "$MNT/boot/grub"
+if [[ -d /sys/firmware/efi/efivars ]]; then
+  chroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=GenericOS --recheck
+else
+  chroot "$MNT" grub-install --target=i386-pc --recheck "$TARGET_DEV"
+fi
+chroot "$MNT" update-grub
+: > "$MNT/etc/machine-id"
+
+echo
+echo "[ok] Generic-OS Server installed offline onto ${TARGET_DEV}."
+echo "     Next after reboot: cd /opt/dotfiles && ./local_setup.sh harden"

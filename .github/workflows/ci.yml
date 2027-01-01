@@ -38,7 +38,8 @@ jobs:
             iso/build.sh iso/container-build.sh iso/check-packages.sh \
             iso/validate-iso.sh iso/validate-boot.sh iso/make-kali-key.sh \
             iso/package-release.sh iso/verify-ci.sh \
-            iso/extras/apt-cacher.sh iso/auto/config iso/auto/build iso/auto/clean \
+            iso/extras/apt-cacher.sh iso/extras/installer/generic-os-install \
+            iso/auto/config iso/auto/build iso/auto/clean \
             iso/config/hooks/normal/0050-nvidia-driver.hook.chroot \
             iso/config/hooks/normal/0100-multiarch.hook.chroot \
             iso/config/hooks/normal/0150-build-user.hook.chroot \
@@ -62,6 +63,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 pytest -v dotfiles/tests/
           bats dotfiles/tests/dotfiles_cli.bats
           ./iso/package-release.sh --selftest
+          ./iso/extras/installer/generic-os-install --selftest
       - name: dotfiles security-by-design audit
         run: |
           if [ -x dotfiles/scripts/security-audit.sh ]; then

@@ -21,6 +21,9 @@ on:
         default: 'everything'
         type: choice
         options:
+          - desktop
+          - server
+          - vm
           - everything
           - security
           - gaming
@@ -46,6 +49,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - edition: desktop
+            variant: universal
+          - edition: desktop
+            variant: nvidia
+          - edition: server
+            variant: universal
+          - edition: vm
+            variant: universal
           - edition: everything
             variant: universal
           - edition: everything
@@ -67,8 +78,8 @@ jobs:
           MAT_EDITION: ${{ matrix.edition }}
           MAT_VARIANT: ${{ matrix.variant }}
         run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$IN_EDITION" = "security" ] && [ "$IN_VARIANT" = "nvidia" ]; then
-            echo "ERROR: security edition only supports the universal variant (no security/nvidia ISO)." >&2
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$IN_VARIANT" = "nvidia" ] && { [ "$IN_EDITION" = "security" ] || [ "$IN_EDITION" = "server" ] || [ "$IN_EDITION" = "vm" ]; }; then
+            echo "ERROR: ${IN_EDITION} edition only supports the universal variant (no ${IN_EDITION}/nvidia ISO)." >&2
             exit 1
           fi
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && { [ "$MAT_EDITION" != "$IN_EDITION" ] || [ "$MAT_VARIANT" != "$IN_VARIANT" ]; }; then

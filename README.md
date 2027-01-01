@@ -10,13 +10,16 @@ Every edition includes the 37-check `org.dotfiles.securitypanel` desktop HUD, th
 
 ## Edition Matrix
 
-Each edition is defined declaratively in `iso/editions/<name>.env` across GPU variants `universal` (Mesa for AMD and Intel) and `nvidia` (preinstalled NVIDIA driver).
+Each edition is defined declaratively in `iso/editions/<name>.env` and separated by machine role (`desktop`, `server`, `vm`) alongside specialist workstation builds (`everything`, `security`, `gaming`).
 
-| Edition | Stacks | Kali Repository | Kali Tools Embedded | App Tiers | GPU Variants |
+| Edition | Role / Desktop | Telemetry Mode | Stacks | App Tiers | GPU Variants |
 |---|---|---|---|---|---|
-| `everything` | `dev`, `security`, `gaming` | Yes (pinned low) | No | All | `universal`, `nvidia` |
-| `security` | `dev`, `security` | Yes (pinned low) | Curated set | All | `universal` |
-| `gaming` | `dev`, `gaming` | No | No | Tier 1 (core) | `universal`, `nvidia` |
+| `desktop` | Workstation (Plasma 6 Wayland) | `workstation` | `dev` | Tier 1 | `universal`, `nvidia` |
+| `server` | Headless Server (zero X11/Wayland) | `server` (raw) | Core security + SSH | None | `universal` |
+| `vm` | Development VM (i3 + Xorg + SPICE) | `workstation` | `dev` | Tier 1 | `universal` |
+| `everything` | Full Workstation (Plasma 6 Wayland) | `workstation` | `dev`, `security`, `gaming` | All | `universal`, `nvidia` |
+| `security` | Security Workstation (Plasma 6 + Kali) | `workstation` | `dev`, `security` (+ Kali) | All | `universal` |
+| `gaming` | Gaming Workstation (Plasma 6 + Steam) | `workstation` | `dev`, `gaming` | Tier 1 | `universal`, `nvidia` |
 
 The Kali repository uses low APT pin priorities (`-1` and `50`) so Debian packages keep precedence while Kali-only tools install on demand.
 

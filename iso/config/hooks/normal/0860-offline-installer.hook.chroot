@@ -11,6 +11,15 @@
 # create /boot/grub before update-grub, and keep apt only as a last-resort
 # fallback for setups the image doesn't cover (e.g. BIOS grub-pc bookkeeping).
 set -e
+# shellcheck source=/dev/null
+. /etc/dotfiles-iso.env 2>/dev/null || true
+
+if [ "${DESKTOP:-plasma}" = "headless" ]; then
+  [ -x /usr/local/sbin/generic-os-install ] \
+    || { echo "FATAL 0860: /usr/local/sbin/generic-os-install missing on headless server ISO" >&2; exit 1; }
+  echo "0860: headless server edition — verified offline CLI/TUI installer /usr/local/sbin/generic-os-install"
+  exit 0
+fi
 
 HELPER=/usr/share/calamares/helpers/calamares-bootloader-config
 [ -f "$HELPER" ] || { echo "FATAL 0860: $HELPER not found (calamares-settings-debian changed?)" >&2; exit 1; }
@@ -90,6 +99,7 @@ in_target /usr/sbin/update-grub
 # fsync-skipping dpkg config, or unrestricted host guest-exec RPCs.
 rm -f \
     "$CHROOT/etc/sddm.conf.d/zz-live-autologin.conf" \
+    "$CHROOT/etc/lightdm/lightdm.conf.d/50-live-autologin.conf" \
     "$CHROOT/etc/live/config.conf.d/zz-username.conf" \
     "$CHROOT/etc/dpkg/dpkg.cfg.d/calamares-force-unsafe-io"
 if [ -d "$CHROOT/etc" ]; then
@@ -152,6 +162,7 @@ if [ -f "$SRCFINAL" ]; then
 # for automated boot validation).
 rm -f \
   "$CHROOT/etc/sddm.conf.d/zz-live-autologin.conf" \
+  "$CHROOT/etc/lightdm/lightdm.conf.d/50-live-autologin.conf" \
   "$CHROOT/etc/live/config.conf.d/zz-username.conf" \
   "$CHROOT/etc/dpkg/dpkg.cfg.d/calamares-force-unsafe-io"
 if [ -d "$CHROOT/etc" ]; then

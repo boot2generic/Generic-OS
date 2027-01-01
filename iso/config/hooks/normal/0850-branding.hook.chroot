@@ -9,6 +9,23 @@
 #     "Install Debian" desktop launcher and branding.desc product names.
 # Both are tolerant of layout drift: files are located, not hardcoded blindly.
 set -e
+# shellcheck source=/dev/null
+. /etc/dotfiles-iso.env 2>/dev/null || true
+ISO_DESKTOP="${DESKTOP:-plasma}"
+
+if [ "$ISO_DESKTOP" = "headless" ]; then
+  cat > /etc/motd <<'EOF'
+
+  Generic-OS Server (Debian 13 hardened headless)
+  -----------------------------------------------
+  Offline install to disk : sudo generic-os-install
+  Live security console   : sectop
+  Hardware hardening pass : cd /opt/dotfiles && ./local_setup.sh harden
+
+EOF
+  echo "branding: server MOTD written (headless — skipping KDE/Calamares branding)"
+  exit 0
+fi
 
 # --- 1. Welcome Center autostart override -----------------------------------
 # Written unconditionally (validate-iso.sh requires it); a Hidden=true entry
