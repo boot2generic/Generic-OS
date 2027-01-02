@@ -52,7 +52,7 @@ In-guest checks verify that `org.dotfiles.securitypanel` is present (`~/.local/s
 
 ## Kali Repository Pinning Policy
 
-- `make-kali-key.sh` downloads `archive-keyring.gpg` and fails the build unless the pinned `KALI_KEY_FPR` from `config.env` is present. Update `KALI_KEY_FPR` when Kali rotates keys.
+- `make-kali-key.sh` downloads `archive-key.asc`, verifies the pinned primary `KALI_KEY_FPR` from `config.env`, and dearmors it to `kali-archive-keyring.gpg` (failing the build on mismatch). Update `KALI_KEY_FPR` when Kali rotates keys.
 - `build.sh` stages `extras/kali/kali.sources` (deb822 with `Signed-By`), `kali-pin.pref`, and the verified keyring into `includes.chroot/`.
 - Pin priorities `-1` (core Debian packages) and `50` (all other packages) prevent Kali from replacing Debian base packages while allowing on-demand `apt install <tool>` without mixed-release conflicts.
 - `0400-kali-tools` installs `extras/kali/kali-tools.list` per package using `apt-mark manual`. Expect a slower `apt update` because `kali-rolling` metadata is large.
