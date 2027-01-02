@@ -237,7 +237,7 @@ content(){  # $1=iso $2=edition $3=variant
   if [ "$var" = nvidia ]; then
     chk_pkg "$sq" nvidia-driver "NVIDIA driver"
     chk_grep "$sq" etc/default/grub 'nvidia-drm.modeset=1'
-    if [ -L "$sq/etc/alternatives/glx" ]; then
+    if [ "$(pkg_ok "$sq" glx-alternative-nvidia)" = y ] && [ -L "$sq/etc/alternatives/glx" ]; then
       # Legacy Debian 550 glx-alternative-nvidia layout
       if [ "$(readlink "$sq/etc/alternatives/glx" 2>/dev/null)" = /usr/lib/nvidia ]; then
         p "glx alternative -> /usr/lib/nvidia"

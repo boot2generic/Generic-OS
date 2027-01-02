@@ -5,7 +5,13 @@
 # install, so these take effect on the installed system. We do NOT run
 # update-grub here (the live ISO boots via live-build's own loader).
 set -e
-dpkg -s nvidia-driver >/dev/null 2>&1 || { echo "no nvidia-driver; skip"; exit 0; }
+if ! dpkg -s nvidia-driver >/dev/null 2>&1 \
+   && ! dpkg -s nvidia-open >/dev/null 2>&1 \
+   && ! dpkg -s nvidia-kernel-open-dkms >/dev/null 2>&1 \
+   && ! dpkg -s nvidia-open-kernel-dkms >/dev/null 2>&1; then
+  echo "no nvidia-driver; skip"
+  exit 0
+fi
 
 grub=/etc/default/grub
 # grub2-common is now in the base list, so /etc/default/grub exists (its

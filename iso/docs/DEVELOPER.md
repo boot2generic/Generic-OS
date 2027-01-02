@@ -53,7 +53,7 @@ Because the target username is unknown at build time, user configurations deploy
 | `0700-enable-services` | Runs `systemctl enable` only (never `systemctl start` inside chroot). |
 | `0850-branding` | Hides KDE Welcome Center via `/etc/skel` `Hidden=true` override and rebrands Calamares to Generic OS. |
 | `0860-offline-installer` | Replaces `calamares-bootloader-config` so offline installs do not call `apt-get` for GRUB, and widens `calamares-sources-final` to `contrib` and `non-free`. |
-| `5025-nvidia-glx` | Restores `glx -> nvidia` after live-build's stock `5020` hook resets it to Mesa, rebuilds initramfs, and verifies embedded NVIDIA modules. |
+| `5025-nvidia-glx` | Verifies official NVIDIA `nvidia-open` GLVND (`nvidia.conf` `blacklist nouveau`) or restores Debian `glx -> /usr/lib/nvidia`, rebuilds initramfs, and verifies embedded NVIDIA modules. |
 | `9999-cleanup` | Removes `lbbuild`, `/var/lib/dkms/mok.key`, `machine-id`, SSH host keys, and APT caches. |
 
 ## Extending Generic-OS

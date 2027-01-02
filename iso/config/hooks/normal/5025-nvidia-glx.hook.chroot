@@ -1,37 +1,47 @@
 #!/bin/sh
 # NVIDIA variant only. MUST run after live-build's stock 5020 hook: that hook
 # force-sets the glx alternative to mesa-diverted ("Use mesa renderer by
-# default"), which strips the NVIDIA wiring the driver packages configure via
-# the glx alternative's slave links:
+# default"), which on legacy Debian 550 packages strips the NVIDIA wiring the
+# driver packages configure via the glx alternative's slave links:
 #   /etc/modprobe.d/nvidia-blacklists-nouveau.conf   (nouveau blacklist)
 #   /etc/modprobe.d/nvidia.conf                      (alias nvidia -> nvidia-current)
 #   /etc/modules-load.d/nvidia.conf                  (load nvidia-drm at boot)
 #   /usr/share/X11/xorg.conf.d/nvidia-drm-outputclass.conf
-# Without these, an installed system races nouveau (in the initrd, not
-# blacklisted) against the proprietary driver and GL routes to Mesa — on an
-# NVIDIA-only desktop that means nouveau/llvmpipe instead of the real driver.
 #
-# Re-point glx at the NVIDIA stack, then rebuild the initramfs: the modprobe
-# alias conf is also what lets initramfs-tools resolve the nvidia-current
-# modules listed by 0600 (an initramfs built before this hook lacks them).
+# On official NVIDIA Debian 13 packages (`nvidia-open` 595+/620+), pure GLVND is
+# used (no `glx-alternative-nvidia` registration), `nvidia-kernel-support` creates
+# `/usr/lib/nvidia/alternate-install-present` (so `/usr/lib/nvidia` exists even
+# without a glx alternative), and `/etc/modprobe.d/nvidia.conf` is a regular file
+# containing `blacklist nouveau`.
 set -e
-dpkg -s nvidia-driver >/dev/null 2>&1 || { echo "no nvidia-driver; skip"; exit 0; }
+R="${DOTFILES_TEST_ROOT:-}"
 
-if dpkg -s nvidia-kernel-open-dkms >/dev/null 2>&1 && [ ! -d /usr/lib/nvidia ]; then
-  # Official NVIDIA 620+ GLVND layout (no glx-alternative diversion; nouveau
-  # blacklist lives directly in /etc/modprobe.d/nvidia.conf).
-  ldconfig
-  [ -f /etc/modprobe.d/nvidia.conf ] && grep -q 'blacklist nouveau' /etc/modprobe.d/nvidia.conf \
-    || { echo "FATAL: /etc/modprobe.d/nvidia.conf missing or does not blacklist nouveau"; exit 1; }
-elif [ -e /etc/alternatives/glx ] && [ -d /usr/lib/nvidia ]; then
-  # Debian 550 glx-alternative-nvidia layout
+if ! dpkg -s nvidia-driver >/dev/null 2>&1 \
+   && ! dpkg -s nvidia-open >/dev/null 2>&1 \
+   && ! dpkg -s nvidia-kernel-open-dkms >/dev/null 2>&1 \
+   && ! dpkg -s nvidia-open-kernel-dkms >/dev/null 2>&1; then
+  echo "no nvidia-driver; skip"
+  exit 0
+fi
+
+if update-alternatives --list glx 2>/dev/null | grep -qx '/usr/lib/nvidia'; then
+  # Legacy Debian 550 glx-alternative-nvidia layout
   update-alternatives --quiet --set glx /usr/lib/nvidia
   ldconfig
-  for f in /etc/modprobe.d/nvidia-blacklists-nouveau.conf /etc/modprobe.d/nvidia.conf; do
+  for f in "${R}/etc/modprobe.d/nvidia-blacklists-nouveau.conf" "${R}/etc/modprobe.d/nvidia.conf"; do
     [ -e "$f" ] || { echo "FATAL: $f missing after glx switch"; exit 1; }
   done
+elif dpkg -s nvidia-open >/dev/null 2>&1 \
+     || dpkg -s nvidia-kernel-open-dkms >/dev/null 2>&1 \
+     || dpkg -s nvidia-open-kernel-dkms >/dev/null 2>&1; then
+  # Official NVIDIA 595+/620+ GLVND layout (no glx-alternative-nvidia registration;
+  # /usr/lib/nvidia/alternate-install-present exists and nouveau blacklist lives
+  # directly in /etc/modprobe.d/nvidia.conf).
+  ldconfig
+  [ -f "${R}/etc/modprobe.d/nvidia.conf" ] && grep -q 'blacklist nouveau' "${R}/etc/modprobe.d/nvidia.conf" \
+    || { echo "FATAL: ${R}/etc/modprobe.d/nvidia.conf missing or does not blacklist nouveau"; exit 1; }
 else
-  echo "FATAL: nvidia-driver present but neither nvidia-kernel-open-dkms nor /usr/lib/nvidia glx alternative found"
+  echo "FATAL: NVIDIA driver present but neither glx-alternative (/usr/lib/nvidia) nor official GLVND (/etc/modprobe.d/nvidia.conf) layout found"
   exit 1
 fi
 
@@ -40,7 +50,8 @@ update-initramfs -u
 # Verify the initramfs actually embeds the driver (regression guard for the
 # name-resolution failure that shipped initrds with nouveau only). Capture to a
 # variable instead of piping into `grep -q` to avoid SIGPIPE under pipefail.
-initrd=$(ls -1t /boot/initrd.img-* | head -1)
+initrd=$(ls -1t "${R}/boot"/initrd.img-* 2>/dev/null | head -1)
+[ -n "$initrd" ] || { echo "FATAL: no initrd.img-* found under ${R}/boot"; exit 1; }
 initrd_ls=$(lsinitramfs "$initrd" 2>/dev/null || true)
 case "$initrd_ls" in
   *nvidia.ko*|*nvidia-current*.ko*)
